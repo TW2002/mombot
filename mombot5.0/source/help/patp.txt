@@ -16,3 +16,4 @@
          [destroyports]   destroys every port it drains if you 
          [bubble]         only visits bubble sectors  
                           have enough fighters
+     Only visits ports with at least 80% of their fuel available.

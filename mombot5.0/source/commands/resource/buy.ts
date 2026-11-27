@@ -11,11 +11,11 @@ setvar $help~help[6] $help~tab&"  - [mode]    = [b]est or [s]peed or [w]orst - d
 setvar $help~help[7] $help~tab&"  - [cycles]  = number of cycles             - default is max"
 setvar $help~help[8] $help~tab&"  - [override] = allows product buydowns with less than 200 holds"
 setvar $help~help[9] $help~tab&"     "
-setvar $help~help[10] $help~tab&"  - buy [hardware] {amount|dump}"
+setvar $help~help[10] $help~tab&"  - buy [hardware] {amount} {dump}"
 setvar $help~help[11] $help~tab&"  - [hardware]= [fig]hters or [sh]ields"
 setvar $help~help[12] $help~tab&"  - [amount]  = number to purchase, default is maximum "
 setvar $help~help[13] $help~tab&"  -             (use dump to buy down figs and dump to sector) "
-setvar $help~help[14] $help~tab&"     "
+setvar $help~help[14] $help~tab&"  - Example: buy fig 10000000 dump"
 setvar $help~help[15] $help~tab&"  - Originally written by Cherokee.     "
 gosub :help~helpfile
 
@@ -489,14 +489,17 @@ return
 setvar $buys false
 setvar $canbuy 0
 setvar $fightercreditsstaged false
+setvar $dumpfigs false
 if ($bot~parm2 = "")
 	setvar $bot~parm2 0
 end
-if ($bot~parm2 = "dump")
+if ($bot~parm2 = "dump") or ($bot~parm3 = "dump")
 	setvar $dumpfigs true
-	setvar $amounttobuy 0
 end
 setvar $amounttobuy $bot~parm2
+if ($bot~parm2 = "dump")
+	setvar $amounttobuy $bot~parm3
+end
 setvar $buyall false
 setvar $totalfigspurchased 0
 isnumber $test $amounttobuy
@@ -513,6 +516,17 @@ gosub :planet~getplanetinfo
 send " c "
 gosub :ship~getshipstats
 setvar $home $player~current_sector
+if ($dumpfigs = true)
+	send "q"
+	gosub :fighter_getsectorfigs
+	send "l " $planet~planet "* c"
+	swaiton "Citadel command"
+	if ($sector_figs >= 2000000000)
+		setvar $switchboard~message "Sector "&$home&" is at max fighters, stopping.*"
+		gosub :switchboard~switchboard
+		halt
+	end
+end
 
 :fighter_rewarp
 if (($player~current_sector = $map~alpha_centauri) or ($player~current_sector = $map~rylos))
@@ -546,7 +560,7 @@ gosub :player~quikstats
 if (port.class[$player~current_sector] = 0)
 	setvar $buys true
 #	send "q m*l* q z* "
-	send "q m*l* "
+	send "q "
 	goto :fighter_arrived
 else
 	goto :fighter_nowarp
@@ -607,7 +621,11 @@ swaiton "Citadel command"
 add $citcreds $player~credits
 setvar $player~credits 0
 setvar $fightercreditsstaged true
+settexttrigger maxpfighters :fighter_maxpfighters "You can't put more than"
 send "q m*l*"
+waiton "How many Fighters do you want to leave"
+swaiton "Planet command (?=help)"
+killtrigger maxpfighters
 
 :fighter_loop
 send "c"
@@ -627,7 +645,7 @@ subtract $citcreds $credstoget
 
 send "q q p t"
 settexttrigger buyfiglimp :removelimp "removal? : (Y/N)"
-settexttrigger buyfignolimp :buythefigs "credits per fighter"
+settextlinetrigger buyfignolimp :buythefigs "credits per fighter"
 pause
 
 :removelimp
@@ -672,11 +690,16 @@ send "p " $home "*y q"
 waiton "You leave the citadel"
 send "mnl*"
 gosub :planet~getplanetinfo
-send "qd"
-waiton "Fighters: "
-getword currentline $sector_figs 2
-striptext $sector_figs ","
+gosub :fighter_getsectorfigs
+# Do not request more than the sector can accept, including a partial final load.
+setvar $fighterroom (2000000000 - $sector_figs)
+if ($fighterroom < 0)
+	setvar $fighterroom 0
+end
 setvar $move $planet~planet_fighters
+if ($move > $fighterroom)
+	setvar $move $fighterroom
+end
 setvar $total_moved 0
 setvar $end_figs $sector_figs
 add $end_figs $move
@@ -689,8 +712,39 @@ while ($total_moved < $move)
 	send "m  n  t  *  q  f z " &$sector_figs& "*  z c d  *  l " &$planet~planet& "*  "
 	add $total_moved $ship~ship_fighters_max
 end
-send "c"
+# Verify the dump before spending ore on another class 0 trip.
+gosub :fighter_getsectorfigs
+send "l " $planet~planet "* c"
+swaiton "Citadel command"
+gosub :player~quikstats
+if ($sector_figs >= 2000000000)
+	setvar $switchboard~message "Sector "&$home&" is at max fighters, stopping.*"
+	gosub :switchboard~switchboard
+	goto :fighter_end
+elseif (($sector_figs <> $end_figs) or ($move <= 0))
+	setvar $switchboard~message "Fighter dump did not complete: sector "&$home&" has "&$sector_figs&", expected "&$end_figs&". Stopping before another class 0 trip.*"
+	gosub :switchboard~switchboard
+	goto :fighter_end
+end
 goto :fighter_rewarp
+
+:fighter_getsectorfigs
+setvar $sector_figs 0
+settextlinetrigger fightersectorfigs :fighter_sectorfigs "Fighters: "
+settextlinetrigger fightersectorwarps :fighter_sectorwarps "Warps to Sector(s)"
+send "qd"
+pause
+
+:fighter_sectorfigs
+getword currentline $sector_figs 2
+striptext $sector_figs ","
+pause
+
+:fighter_sectorwarps
+killtrigger fightersectorfigs
+killtrigger fightersectorwarps
+swaiton "Command [TL"
+return
 
 :fighter_gettreasury
 send "tf"

@@ -15,7 +15,7 @@ loadvar $bot~bot_turn_limit
 loadvar $game~ptradesetting
 
 setvar $help~help[1]  $help~tab&" sdt {resetlra} [ship1] [ship2] [planet1] [planet2]*"
-setvar $help~help[2]  $help~tab&"     {swap}*"
+setvar $help~help[2]  $help~tab&"     {swap} {holdcash} {force}*"
 setvar $help~help[3]  $help~tab&"    "
 setvar $help~help[4]  $help~tab&"    Do NOT need to start in Ship 1 or Ship 2."
 setvar $help~help[5]  $help~tab&"    First Steal will be from Ship 1."
@@ -23,9 +23,11 @@ setvar $help~help[6]  $help~tab&"    Checks last rob and busts from Sec Params"
 setvar $help~help[7]  $help~tab&"     "
 setvar $help~help[8]  $help~tab&"    Options: "
 setvar $help~help[9]  $help~tab&"     {resetlra} will reset last rob sector and exit"
-setvar $help~help[10] $help~tab&"     "
-setvar $help~help[11] $help~tab&"    Will use EP Haggle if running in bot"
-setvar $help~help[12] $help~tab&"    Created by Cherokee"
+setvar $help~help[10] $help~tab&"     {holdcash} keeps credits on the ship after a bust"
+setvar $help~help[11] $help~tab&"     {force} overrides local busted flags; for team control"
+setvar $help~help[12] $help~tab&"    Force does not clear server busts or override last rob."
+setvar $help~help[13] $help~tab&"    Will use EP Haggle if running in bot"
+setvar $help~help[14] $help~tab&"    Created by Cherokee"
 gosub :help~helpfile
 
 setvar $switchboard~message "SDT - Steal Dump Transport 2.1 starting up!*"
@@ -49,6 +51,20 @@ getwordpos " "&$bot~user_command_line&" " $pos " swap "
 setvar $swap false
 if ($pos > 0)
 	setvar $swap true
+end
+
+getwordpos " "&$bot~user_command_line&" " $pos " holdcash "
+setvar $holdcash false
+if ($pos > 0)
+	setvar $holdcash true
+end
+
+setvar $sdt_options " "&$bot~user_command_line&" "
+lowercase $sdt_options
+getwordpos $sdt_options $pos " force "
+setvar $force false
+if ($pos > 0)
+	setvar $force true
 end
 
 setvar $cksdtquiet "OFF"
@@ -153,6 +169,10 @@ end
 # ----- INIT VARIABLES
 setvar $current_ship $ship_1
 setvar $low_turns "NO"
+setvar $real_bust false
+setvar $sell_failures 0
+setvar $sell_recovery false
+setvar $restore_haggle false
 setvar $skip_ships "NO"
 setvar $shipvoidsset[$ship_1] false
 setvar $shipvoidsset[$ship_2] false
@@ -171,7 +191,7 @@ setvar $sector[$current_ship] $player~current_sector
 
 # CHECK BUSTED SECTOR
 getsectorparameter $player~current_sector "BUSTED" $bustthissec
-if ($bustthissec = true)
+if ($bustthissec = true) and ($force <> true)
 	setvar $switchboard~message "According to my data i've busted here - ending*"
 	gosub :switchboard~switchboard
 	if (($shipvoidsset[$current_ship] = true) and ($noavoid <> true))
@@ -209,7 +229,7 @@ setvar $equ_sold[$current_ship] 0
 gosub :getinfo
 setvar $sector[$current_ship] $player~current_sector
 getsectorparameter $player~current_sector "BUSTED" $bustthissec
-if ($bustthissec = true)
+if ($bustthissec = true) and ($force <> true)
 	setvar $switchboard~message "According to my data i've busted here - ending*"
 	gosub :switchboard~switchboard
 	if (($shipvoidsset[$current_ship] = true) and ($noavoid <> true))
@@ -298,7 +318,7 @@ format $credsperturn $credsperturnformat number
 setvar $switchboard~message "   - Ship " & $ship_1 & " - " & $ship1money & " cr - " & $ship1equ & " units (" & $credsperunit[$ship_1] & "/unit) - MCIC " & $mcic[$ship_1] & "*   - Ship " & $ship_2 & " - " & $ship2money & " cr - " & $ship2equ & " units (" & $credsperunit[$ship_2] & "/unit) - MCIC " & $mcic[$ship_2] & "*   - Net " & $cashformat & " credits in " & $player~turns_used & " turns (" & $credsperturnformat & "/turn).*  *"
 #gosub :switchboard~switchboard
 
-if ($low_turns <> "YES")
+if ($real_bust = true)
 	if ($beamfurbing = "n")
 		setvar $switchboard~message  $switchboard~message & "Busted in ship " & $current_ship & ", FURB please, I still have " & $player~turns & " turns to run.*"
 
@@ -307,9 +327,10 @@ if ($low_turns <> "YES")
 
 		gosub :xport
 	end
-else
+elseif ($low_turns = "YES")
 	setvar $switchboard~message  $switchboard~message &  "NO Bust, stopping because I'm down to " & $player~turns & " turns.*"
-
+else
+	setvar $switchboard~message $switchboard~message & "NO Bust, stopping without a confirmed bust.*"
 end
 gosub :switchboard~switchboard
 goto :exit
@@ -357,6 +378,9 @@ waitfor "Planet command"
 gosub :planet~getplanetinfo
 setvar $planet~planet[$current_ship] $planet~planet
 setvar $planet~planet[$current_ship].equ $planet~planetequip
+setvar $planet~planet[$current_ship].equ_max $planet~planetequipmax
+setvar $planet~planet[$current_ship].equ_prod $planet~planet_equipment_prod
+gettimer $planet~planet[$current_ship].equ_time
 send "QJY"
 waitfor "Are you sure you want to jettison"
 return
@@ -386,14 +410,20 @@ else
 	:getequonport
 	killalltriggers
 	getword currentline $port[$current_ship].equ_amount 3
+	striptext $port[$current_ship].equ_amount ","
 	getword currentline $port[$current_ship].equ_pct 4
 	striptext $port[$current_ship].equ_pct "%"
-	add $port[$current_ship].equ_pct 1
+	if ($port[$current_ship].equ_pct < 100)
+		add $port[$current_ship].equ_pct 1
+	end
 	setvar $port[$current_ship].equ_max $port[$current_ship].equ_amount
 	multiply $port[$current_ship].equ_max 100
 	divide $port[$current_ship].equ_max $port[$current_ship].equ_pct
 	setvar $port[$current_ship].equ_on_port $port[$current_ship].equ_max
 	subtract $port[$current_ship].equ_on_port $port[$current_ship].equ_amount
+	if ($port[$current_ship].equ_on_port < 0)
+		setvar $port[$current_ship].equ_on_port 0
+	end
 	return
 end
 
@@ -421,6 +451,18 @@ if ($steal_holds > $holds[$current_ship])
 	setvar $steal_holds $holds[$current_ship]
 end
 
+# Keep the normal port-stock sale cycle; full planets use overflow dumping.
+setvar $dump_overflow false
+gettimer $equ_now
+setvar $equ_elapsed ($equ_now - $planet~planet[$current_ship].equ_time)
+if ($equ_elapsed < 0)
+	add $equ_elapsed 4294967296
+end
+setvar $equ_projected ($planet~planet[$current_ship].equ + (($equ_elapsed * $planet~planet[$current_ship].equ_prod) / 86400000))
+if (($planet~planet[$current_ship].equ_max > 0) and (($equ_projected + ($steal_holds * 2)) >= $planet~planet[$current_ship].equ_max))
+	setvar $dump_overflow true
+end
+
 :calcsectorequ
 setvar $sector_equ[$current_ship] $planet~planet[$current_ship].equ
 add $sector_equ[$current_ship] $port[$current_ship].equ_on_port
@@ -431,7 +473,7 @@ add $sector_equ_needed[$current_ship] 10
 if ($port[$current_ship].equ_on_port >= $steal_holds)
 	return
 else
-	if ($sector_equ[$current_ship] >= $sector_equ_needed[$current_ship])
+	if (($sector_equ[$current_ship] >= $sector_equ_needed[$current_ship]) or ($port[$current_ship].equ_maxed = true))
 		gosub :sell
 		return
 	else
@@ -439,28 +481,33 @@ else
 		subtract $upgrade_amount $port[$current_ship].equ_on_port
 		divide $upgrade_amount 10
 		add $upgrade_amount 5
-		setvar $cash_needed $upgrade_amount
-		multiply $cash_needed 900
-		if ($player~credits >= $cash_needed)
-			send "o  3" & $upgrade_amount & "*  *"
-			multiply $upgrade_amount 10
-			add $port[$current_ship].equ_on_port $upgrade_amount
-			if ($cksdtquiet = "OFF")
-				setvar $switchboard~message "Ship " & $current_ship & " - port upgraded " & $upgrade_amount & " units.*"
-				gosub :switchboard~switchboard
+		if (($player~credits >= 900) and ($port[$current_ship].equ_maxed <> true))
+			send "o  3"
+			waiton ", 0 to quit)"
+			gettext currentline $upgrade_max "(" " max"
+			striptext $upgrade_max ","
+			if ($upgrade_max = 0)
+				setvar $port[$current_ship].equ_maxed true
 			end
-			setvar $upgrade_amount 0
-			subtract $player~credits $cash_needed
-		else
-			if ($planet~planet[$current_ship].equ >= $steal_holds)
-				setvar $switchboard~message "Not enough credits to upgrade, selling early.*"
-				gosub :switchboard~switchboard
-				gosub :sell
-			else
-				gosub :endcnsettings
-				setvar $exit_message "Not enough credits on hand to upgrade the port."
-				goto :exit
+			if ($upgrade_amount > $upgrade_max)
+				setvar $upgrade_amount $upgrade_max
 			end
+			setvar $upgrade_credits $player~credits
+			send $upgrade_amount & "*  *"
+			swaiton "Command [TL"
+			gosub :getinfo
+			setvar $upgrade_amount (($upgrade_credits - $player~credits) / 900)
+			if ($upgrade_amount > 0)
+				multiply $upgrade_amount 10
+				add $port[$current_ship].equ_on_port $upgrade_amount
+				if ($cksdtquiet = "OFF")
+					setvar $switchboard~message "Ship " & $current_ship & " - port upgraded " & $upgrade_amount & " units.*"
+					gosub :switchboard~switchboard
+				end
+			end
+		end
+		if ($port[$current_ship].equ_on_port < $steal_holds)
+			gosub :sell
 		end
 		return
 	end
@@ -469,9 +516,11 @@ end
 # ----- SUB :sell
 # ----- USED WITHIN MAIN PROGRAM LOOP
 :sell
-if ($planet~planet[$current_ship].equ > 0)
+if ($planet~planet[$current_ship] > 0)
 
 	add $player~turns_used 1
+	setvar $sale_at_command false
+	setvar $sell_inventory 0
 	send "PN" & $planet~planet[$current_ship] & "*"
 
 	:getpercts
@@ -484,12 +533,19 @@ if ($planet~planet[$current_ship].equ > 0)
 	striptext $player~current_sector.equpercent "%"
 
 	:sellproduct
+	setslinetrigger sellinventory :sellinventory "We are buying up to "
 	setstrigger sellfuel :sellfuel "How many units of Fuel Ore"
 	setstrigger sellorg :sellorg "How many units of Organics"
 	setstrigger sellequ :sellequ "How many units of Equipment"
 	setstrigger noequ :noequ "Command ["
 
 	pause
+	pause
+
+	:sellinventory
+	gettext currentline $sell_inventory "You have " " on planet"
+	striptext $sell_inventory ","
+	setslinetrigger sellinventory :sellinventory "We are buying up to "
 	pause
 
 	:sellfuel
@@ -502,6 +558,8 @@ if ($planet~planet[$current_ship].equ > 0)
 
 	:sellequ
 	killalltriggers
+	setvar $planet~planet[$current_ship].equ $sell_inventory
+	gettimer $planet~planet[$current_ship].equ_time
 	send "*"
 	if (haggle)
 		setvar $nativeplanettradeactive 0
@@ -509,6 +567,7 @@ if ($planet~planet[$current_ship].equ > 0)
 		setvar $nativetradecreditsbefore $player~credits
 		gosub :nativeplanettradewait
 		gosub :getinfo
+		setvar $sale_at_command true
 		if ($nativesellamount <= 0)
 			goto :sellhagglefailed
 		end
@@ -537,6 +596,8 @@ if ($planet~planet[$current_ship].equ > 0)
 			setvar $switchboard~message "Ship " & $current_ship & " - " & $nativesellamount & " EQU haggled for " & $nativerevenuemade & " credits (" & $perunit & " per unit).*"
 			gosub :switchboard~switchboard
 		end
+		setvar $sell_failures 0
+		setvar $sell_recovery false
 		return
 	end
 	settextlinetrigger equamount :equamount "Agreed,"
@@ -811,6 +872,9 @@ if ($planet~planet[$current_ship].equ > 0)
 	multiply $counter $multiple
 	# divide by 1000 instead of 100 because the multiple is in 10 scale
 	divide $counter 100
+	if ($sell_recovery = true)
+		setvar $counter $offer
+	end
 	send $counter & "*"
 	setvar $midhaggles 0
 
@@ -907,26 +971,37 @@ if ($planet~planet[$current_ship].equ > 0)
 	:sellhagglefailed
 	add $sell_failures 1
 	add $total_sell_failures 1
-	# echo "*haggle failed - " & $sell_failures & "**"
-	# send "' Failed Haggle (" & $perunitinitoffer & " init offer).*"
-	if ($sell_failures >= $maxbadsells)
-		setvar $switchboard~message "I'm having problems selling my equipment to the port (" & $perunitinitoffer & "). Script Halting*"
+	if (($sell_failures >= $maxbadsells) and ($sell_recovery <> true))
+		setvar $sell_recovery true
+		if (haggle)
+			autohaggle off
+			setvar $restore_haggle true
+		end
+		setvar $switchboard~message "Ship "&$current_ship&": repeated rejected haggles; retrying at the port's own offer.*"
 		gosub :switchboard~switchboard
-		goto :finish
+	end
+	if ($sale_at_command <> true)
+		swaiton "Command [TL"
 	end
 	goto :sell
 
 	:sellhagglesucceeded
-	# echo "*haggle succeeded*"
+	setvar $sell_failures 0
+	setvar $sell_recovery false
+	if ($restore_haggle = true)
+		autohaggle on
+		setvar $restore_haggle false
+	end
 	setvar $mcic[$current_ship] $mcic
 	subtract $planet~planet[$current_ship].equ $portbuying
 	add $port[$current_ship].equ_on_port $portbuying
 	add $equ_sold[$current_ship] $portbuying
-	add $total_revenue[$current_ship] $counter
-	setvar $perunit $counter
+	setvar $sale_revenue ($player~credits - $oldcredits)
+	add $total_revenue[$current_ship] $sale_revenue
+	setvar $perunit $sale_revenue
 	divide $perunit $portbuying
 	if ($cksdtquiet = "OFF")
-		setvar $switchboard~message "Ship " & $current_ship & " - " & $portbuying & " EQU haggled for " & $counter & " credits (" & $perunit & " per unit).*"
+		setvar $switchboard~message "Ship " & $current_ship & " - " & $portbuying & " EQU haggled for " & $sale_revenue & " credits (" & $perunit & " per unit).*"
 		gosub :switchboard~switchboard
 	end
 else
@@ -1004,35 +1079,129 @@ return
 # ----- SUB :stealdump
 # ----- USED WITHIN MAIN PROGRAM LOOP
 :stealdump
+setvar $stock_retry false
+setvar $steal_limit $steal_holds
+if (($port[$current_ship].equ_on_port > 0) and ($port[$current_ship].equ_on_port <= $steal_limit))
+	setvar $stock_retry true
+end
 :stealagain
-add $player~turns_used 1
-send "PR*SZ3"
-send $steal_holds & "*"
-waitfor "furtively about"
+setvar $steal_succeeded false
+setvar $steal_onboard 0
+setvar $steal_phase "waiting for port inventory"
 settextlinetrigger equonport :equonport "Equipment  Buying"
 settextlinetrigger fake :fake "Suddenly you're Busted!"
+settextlinetrigger bust :bust "For getting caught"
+settextlinetrigger noprod :noprod "There aren't that many holds of Equipment at this port!"
+settextlinetrigger good :good "and you receive"
+settexttrigger steal_success :steal_success "Success!"
+setstrigger steal_complete :steal_complete "Command [TL"
+setdelaytrigger steal_stalled :steal_stalled 15000
+add $player~turns_used 1
+if ($stock_retry = true)
+	send "PR*S"
+else
+	send "PR*SZ3"
+	send $steal_holds & "*"
+end
 pause
 pause
 
 :equonport
-killalltriggers
+killtrigger equonport
+killtrigger fake
+setvar $steal_phase "waiting for steal result"
 getword currentline $port[$current_ship].equ_on_port 4
+striptext $port[$current_ship].equ_on_port ","
+getword currentline $steal_onboard 5
+striptext $steal_onboard ","
+isnumber $test $steal_onboard
+if ($test <> true)
+	setvar $steal_onboard 0
+end
+if ($stock_retry = true)
+	if ($port[$current_ship].equ_on_port < 1)
+		send "q"
+		goto :noprod
+	end
+	settexttrigger steal_quantity :steal_quantity "holds of Equipment to swipe?"
+	send "Z3"
+	pause
+end
 
 :dothedeed
-settextlinetrigger bust :bust "For getting caught"
-settextlinetrigger noprod :noprod "There aren't that many holds of Equipment at this port!"
-settextlinetrigger good :good "and you receive"
+if ($stock_retry = true)
+	send $steal_holds & "*"
+end
 pause
 pause
+
+:steal_success
+# Record the confirmed theft even if the abortable experience text is skipped.
+getword currentline $steal_prefix 1
+if (($steal_prefix = "R") or ($steal_prefix = "P"))
+	settexttrigger steal_success :steal_success "Success!"
+	pause
+end
+setvar $steal_succeeded true
+setvar $steal_phase "success received; waiting for experience or command prompt"
+setsectorparameter 1 "LRA" $sector[$current_ship]
+setvar $cklra $sector[$current_ship]
+savevar $cklra
+pause
+
+:steal_complete
+if ($steal_succeeded = true)
+	killalltriggers
+	gosub :getinfo
+	goto :dump_success
+elseif (($holds[$current_ship] > 0) and ($steal_onboard >= $holds[$current_ship]))
+	# The inventory proved the ship was full before this zero-hold attempt.
+	killalltriggers
+	send "L "&$planet~planet[$current_ship]&"*  TNL3*Q"
+	swaiton "Command [TL"
+	gosub :clear_dump_overflow
+	goto :stealagain
+end
+setstrigger steal_complete :steal_complete "Command [TL"
+pause
+
+:steal_stalled
+# Diagnostics only: never infer a bust, repeat a steal, or send menu input here.
+gettime $steal_time "yyyy-MM-dd HH:mm:ss"
+write gamename&"_sdt_stall.log" $steal_time&" ship="&$current_ship&" sector="&$sector[$current_ship]&" planet="&$planet~planet[$current_ship]&" phase="&$steal_phase&" success="&$steal_succeeded&" requested="&$steal_holds&" port_equ="&$port[$current_ship].equ_on_port&" last_line="&currentline
+clientmessage "SDT waiting in ship "&$current_ship&" ("&$sector[$current_ship]&"): "&$steal_phase&". Details saved to "&gamename&"_sdt_stall.log; no bust inferred."
+setdelaytrigger steal_stalled :steal_stalled 60000
+pause
+
+:steal_quantity
+killtrigger steal_quantity
+setvar $steal_holds $steal_limit
+if ($steal_holds > $port[$current_ship].equ_on_port)
+	setvar $steal_holds $port[$current_ship].equ_on_port
+end
+# Leave one unit of headroom for regeneration between the report and quantity.
+if (($steal_holds > 1) and ($port[$current_ship].equ_on_port <= $steal_limit))
+	subtract $steal_holds 1
+end
+goto :dothedeed
 
 :noprod
 killalltriggers
-send "'Not enough equipment at port, upgrading and resuming*"
-send "o31*q"
+swaiton "Command [TL"
+if ($port[$current_ship].equ_on_port < 1)
+	gosub :checkupgrade
+	if ($port[$current_ship].equ_on_port < 1)
+		setdelaytrigger stock_wait :stock_wait 1000
+		pause
+	end
+end
+:stock_wait
+setvar $stock_retry true
 goto :stealagain
 
 :bust
 killalltriggers
+setvar $real_bust true
 setsectorparameter 1 "LRA" $sector[$current_ship]
 setvar $cklra $sector[$current_ship]
 savevar $cklra
@@ -1042,7 +1211,11 @@ send "'<"&$bot~subspace&">[Busted:"&$sector[$current_ship]&"]<"&$bot~subspace&">
 gosub :getinfo
 gosub :player~quikstats
 
-setvar $sendstring "L " & $planet~planet[$current_ship] & "*  TNL3*c t t"& ($player~credits-500000)&"*qqq * * "
+if ($holdcash)
+	setvar $sendstring "L " & $planet~planet[$current_ship] & "*  TNL3*Q"
+else
+	setvar $sendstring "L " & $planet~planet[$current_ship] & "*  TNL3*c t t"& ($player~credits-500000)&"*qqq * * "
+end
 send $sendstring
 
 goto :finish
@@ -1058,14 +1231,26 @@ goto :exit
 
 :good
 killalltriggers
-setsectorparameter 1 "LRA" $sector[$current_ship]
-setvar $cklra $sector[$current_ship]
-savevar $cklra
+if ($steal_succeeded <> true)
+	setsectorparameter 1 "LRA" $sector[$current_ship]
+	setvar $cklra $sector[$current_ship]
+	savevar $cklra
+end
 getword currentline $exp_bonus 4
 add $exp $exp_bonus
+:dump_success
 setvar $sendstring "L " & $planet~planet[$current_ship] & "*  TNL3*Q"
 send $sendstring
+setvar $overflow_equ 0
+if ($dump_overflow = true)
+	swaiton "Command [TL"
+	gosub :clear_dump_overflow
+end
 add $planet~planet[$current_ship].equ $steal_holds
+subtract $planet~planet[$current_ship].equ $overflow_equ
+if (($planet~planet[$current_ship].equ_max > 0) and ($planet~planet[$current_ship].equ > $planet~planet[$current_ship].equ_max))
+	setvar $planet~planet[$current_ship].equ $planet~planet[$current_ship].equ_max
+end
 subtract $port[$current_ship].equ_on_port $steal_holds
 if ($debugdelay <> 0)
 	setdelaytrigger testing :testing $debugdelay
@@ -1074,6 +1259,43 @@ if ($debugdelay <> 0)
 end
 
 :testing
+return
+
+:clear_dump_overflow
+# A completed dump may leave equipment aboard. Never sell into a full port
+# or send JY unless the remaining cargo is confirmed to be equipment only.
+setvar $overflow_equ 0
+setvar $equholds -1
+setvar $oreholds -1
+setvar $orgholds -1
+setvar $coloholds -1
+gosub :getinfo
+isnumber $cargo_equ_ok $equholds
+isnumber $cargo_ore_ok $oreholds
+isnumber $cargo_org_ok $orgholds
+isnumber $cargo_colo_ok $coloholds
+if (($cargo_equ_ok <> true) or ($cargo_ore_ok <> true) or ($cargo_org_ok <> true) or ($cargo_colo_ok <> true) or ($equholds < 0) or ($oreholds < 0) or ($orgholds < 0) or ($coloholds < 0))
+	gosub :endcnsettings
+	setvar $exit_message "Cannot verify cargo after equipment dump; halting without jettisoning."
+	goto :exit
+end
+if ($equholds > 0)
+	if (($oreholds > 0) or ($orgholds > 0) or ($coloholds > 0))
+		gosub :endcnsettings
+		setvar $exit_message "Equipment dump is full and other cargo is aboard; refusing to jettison mixed cargo."
+		goto :exit
+	end
+	setvar $overflow_equ $equholds
+	send "JY"
+	swaiton "Command [TL"
+	setvar $equholds -1
+	gosub :getinfo
+	if ($equholds <> 0)
+		gosub :endcnsettings
+		setvar $exit_message "Equipment overflow did not clear; halting without repeating sales or steals."
+		goto :exit
+	end
+end
 return
 
 # ----- SUB :xport
@@ -1126,6 +1348,10 @@ else
 end
 
 :exit
+if ($restore_haggle = true)
+	autohaggle on
+	setvar $restore_haggle false
+end
 if ($exit_message <> 0)
 	setvar $switchboard~message "" & $exit_message & "*"
 	gosub :switchboard~switchboard
@@ -1540,8 +1766,10 @@ goto :getplanetstuff
 
 :equipstart
 killalltriggers
+getword currentline $planet~planet_equipment_prod 4
 getword currentline $planet~planetequip 5
 getword currentline $planet~planetequipmax 7
+striptext $planet~planet_equipment_prod ","
 striptext $planet~planetequip ","
 striptext $planet~planetequipmax ","
 goto :getplanetstuff

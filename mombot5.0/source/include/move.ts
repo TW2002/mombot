@@ -296,7 +296,10 @@ pause
 getword currentline $player~armids 4
 pause
 :movedone
-killalltriggers
+killtrigger figdrop
+killtrigger limpdrop
+killtrigger minedrop
+killtrigger movedone
 setvar $player~current_sector $move~moveintosector
 return
 
@@ -508,8 +511,12 @@ if (($player~alignment < 1000) and ((($player~weareadjdock = false) and (($playe
 		setvar $player~original $player~warpto
 		setvar $player~warpto $player~red_adj
 	else
-		waitfor "Command [TL="
-		setvar $player~msg "Cannot Find Jump Sector Adjacent Sector "&$player~target&"."
+		if ($move~jumpnofuel = true)
+			setvar $player~msg "Not enough fuel for T-warp."
+		else
+			waitfor "Command [TL="
+			setvar $player~msg "Cannot Find Jump Sector Adjacent Sector "&$player~target&"."
+		end
 		goto :move~twarpdone
 	end
 end
@@ -723,6 +730,7 @@ return
 :move~findjumpsector
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 setvar $player~red_adj 0
+setvar $move~jumpnofuel false
 if ($player~startinglocation = "Citadel")
 	send "qt*t1*q* "
 else
@@ -735,6 +743,9 @@ while (sector.backdoors[$player~target][$player~k] > 0)
 	# fig check added by shadow; could remove to have it actually test them but this gives a result faster if figs are known
 	if ($player~red_adj > 11) and (sector.figs.quantity[$player~red_adj] > 0) and ((sector.figs.owner[$player~red_adj] = "belong to your Corp") or (sector.figs.owner[$player~red_adj] = "yours"))
 		gosub :move~test_red_sector
+		if ($move~jumpnofuel = true)
+			goto :move~noadjsfound
+		end
 		if ($player~foundsector = true)
 			goto :move~sectorlocked
 		end
@@ -746,6 +757,9 @@ setvar $player~i 1
 while (sector.warpsin[$player~target][$player~i] > 0)
 	setvar $player~red_adj sector.warpsin[$player~target][$player~i]
 	gosub :move~test_red_sector
+	if ($move~jumpnofuel = true)
+		goto :move~noadjsfound
+	end
 	if ($player~foundsector = true)
 		goto :move~sectorlocked
 	end
@@ -768,13 +782,21 @@ return
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 
 setvar $player~foundsector false
-send "m "&$player~red_adj&"* y"
 setstrigger twarpblind :move~twarpblind "Do you want to make this jump blind? "
 setstrigger twarplocked :move~twarplocked "All Systems Ready, shall we engage? "
 settextlinetrigger twarpvoided :move~twarpvoided "Danger Warning Overridden"
 settextlinetrigger twarpadj :move~twarpadj "<Set NavPoint>"
 setstrigger twarpautopilot :move~twarpfindautopilot "Engage the Autopilot?"
+settextlinetrigger twarpfindnofuel :move~twarpfindnofuel "You do not have enough Fuel Ore"
+send "m "&$player~red_adj&"* y"
 pause
+
+:move~twarpfindnofuel
+gosub :move~killfindjumpsectors
+setvar $move~jumpnofuel true
+setvar $player~msg "Not enough fuel for T-warp."
+swaiton "Command [TL="
+return
 
 :move~twarpadj
 gosub :move~killfindjumpsectors
@@ -813,6 +835,7 @@ killtrigger twarplocked
 killtrigger twarpvoided
 killtrigger twarpadj
 killtrigger twarpautopilot
+killtrigger twarpfindnofuel
 return
 
 include "source\include\switchboard"

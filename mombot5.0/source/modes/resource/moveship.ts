@@ -16,6 +16,7 @@ setvar $help~help[11] $help~tab&"                   "
 setvar $help~help[12] $help~tab&"             -  Ship filter list can be comma delimited.    "
 setvar $help~help[13] $help~tab&"             -  Can use either planet or SXX port in        "
 setvar $help~help[14] $help~tab&"                starting sector for fuel."
+setvar $help~help[15] $help~tab&"TransWarp while carrying photons is allowed by default."
 gosub :help~helpfile
 
 setvar $switchboard~message "Ship Mover starting up!*"
@@ -115,6 +116,10 @@ if ($pos > 0)
 end
 
 setvar $startinglocation $player~current_prompt
+setvar $player~override true
+if ($startinglocation = "Planet")
+	setvar $planet~nocit true
+end
 send "** "
 setvar $fuelinsector false
 if (($startinglocation <> "Citadel") and ($startinglocation <> "Planet"))
@@ -546,6 +551,7 @@ pause
 
 :move_good
 killalltriggers
+send " "
 setvar $player~movesuccess true
 return
 

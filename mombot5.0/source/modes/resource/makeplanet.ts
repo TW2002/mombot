@@ -187,7 +187,7 @@ setvar $figs $player~fighters
 setvar $shield $player~shields
 
 # see if we really can twarp
-if ((sector.figs.quantity[$sector] <= 0) or ((sector.figs.owner[$sector] <> "belong to your Corp") and (sector.figs.owner[$sector] = "yours")))
+if ($sector <> $map~stardock) and ((sector.figs.quantity[$sector] <= 0) or ((sector.figs.owner[$sector] <> "belong to your Corp") and (sector.figs.owner[$sector] = "yours")))
 	setvar $switchboard~message "Cannot twarp safely, so halting.  Make sure fighter is in sector.*"
 	gosub :switchboard~switchboard
 	halt
@@ -381,18 +381,37 @@ setvar $credits $player~credits
 
 loadvar $map~stardock
 
+if ($sector = $map~stardock)
+	goto :skiptwarp
+end
+
 if ($warptype = "T")
 	# TWarp to stardock
 	gosub :calc_twarp_ore
+	if ($failed > 0)
+		return
+	end
 	if ($ore_short > 0)
 		if ($empty_holds < $ore_short)
 			send "j y q * "
-			setvar $empty_holds $player~total_holds
+			gosub :player~quikstats
+			gosub :calc_twarp_ore
 		end
 
 		setvar $seek_product 1
 		setvar $seek_holds $ore_short
 		gosub :seekproduct
+		gosub :player~quikstats
+		gosub :calc_twarp_ore
+		if ($failed > 0)
+			return
+		end
+		if ($ore_short > 0)
+			setvar $switchboard~message "Could not load enough ore for the StarDock resupply round trip.*"
+			gosub :switchboard~switchboard
+			setvar $failed 1
+			return
+		end
 	end
 
 	setvar $player~warpto $map~stardock
@@ -405,6 +424,7 @@ if ($warptype = "T")
 	end
 end
 
+:skiptwarp
 send "ps  g yg qh t"
 waitfor "Planning on starting a colony eh?"
 
@@ -449,6 +469,10 @@ end
 
 send "qq"
 
+if ($sector = $map~stardock)
+	goto :skiptwarp2
+end
+
 if ($warptype = "T")
 	setvar $player~warpto $sector
 	gosub :move~twarp
@@ -463,6 +487,8 @@ else
 	setvar $warp~dest $sector
 	gosub :warp
 end
+
+:skiptwarp2
 return
 
 :seekproduct
@@ -525,7 +551,7 @@ setvar $ore_short 0
 setvar $empty_holds ($player~total_holds - ($player~ore_holds + $player~organic_holds + $player~equipment_holds + $player~colonist_holds))
 
 getdistance $dist1 $player~current_sector $map~stardock
-getdistance $dist2 $map~stardock $player~current_sector
+getdistance $dist2 $map~stardock $sector
 
 if ($player~current_sector <> $map~stardock)
 	if ($dist1 <= 0)
@@ -534,16 +560,37 @@ if ($player~current_sector <> $map~stardock)
 		setvar $failed 1
 		return
 	end
+end
 
-	if ($dist2 <= 0)
-		setvar $switchboard~message "Insufficient warp data plotting return course from StarDock for makeplanet.*"
-		gosub :switchboard~switchboard
-		setvar $failed 1
-		return
+if ($sector <> $map~stardock) and ($dist2 <= 0)
+	setvar $switchboard~message "Insufficient warp data plotting return course from StarDock for makeplanet.*"
+	gosub :switchboard~switchboard
+	setvar $failed 1
+	return
+end
+
+# A red ship locks outside FedSpace; reserve fuel for any entry the probe can choose.
+if ($player~alignment < 1000) and ($dist1 > 1)
+	setvar $ore_entry_index 1
+	while ($ore_entry_index <= sector.warpincount[$map~stardock])
+		setvar $ore_entry sector.warpsin[$map~stardock][$ore_entry_index]
+		if ($ore_entry > 10)
+			getdistance $ore_entry_distance $player~current_sector $ore_entry
+			if ($ore_entry_distance > $dist1)
+				setvar $dist1 $ore_entry_distance
+			end
+		end
+		add $ore_entry_index 1
 	end
 end
 
 setvar $ore_required (($dist1 + $dist2) * 3)
+if ($ore_required > $player~total_holds)
+	setvar $switchboard~message "Not enough cargo capacity for the StarDock resupply round trip.*"
+	gosub :switchboard~switchboard
+	setvar $failed 1
+	return
+end
 if ($player~ore_holds < $ore_required)
 	setvar $ore_short ($ore_required - $player~ore_holds)
 end

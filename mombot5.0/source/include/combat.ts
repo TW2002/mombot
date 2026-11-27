@@ -211,6 +211,9 @@ setvar $player~isfound false
 setvar $targetisalien false
 setvar $stillshields false
 setvar $ship_fighters 0
+setvar $combat~captured_empty false
+setvar $empty_target_index 0
+setvar $capturing_abandoned false
 
 loadvar $ship~ship_max_attack
 loadvar $ship~ship_offensive_odds
@@ -323,6 +326,7 @@ if (($player~isfound = false) and (($sector~emptyshipcount > 0) and ($fedspace <
 			setvar $targetstring $targetstring&"* "
 		else
 			setvar $player~isfound true
+			setvar $empty_target_index $c
 			setvar $targetstring $targetstring&"zy z"
 		end
 		add $c 1
@@ -397,6 +401,11 @@ else
 		end
 		setvar $thistarget currentansiline
 		getword $cap_ship_info $attack_prompt 1
+		getword $cap_ship_info $empty_owner 2
+		setvar $capturing_abandoned false
+		if (($empty_target_index > 0) and ($empty_owner = "Abandoned"))
+			setvar $capturing_abandoned true
+		end
 
 		if ($attack_prompt <> "Attack")
 			killalltriggers
@@ -659,6 +668,14 @@ else
 			if (($ship_fighters < 10) and ($stillshields <> true))
 				setvar $cap_points 1
 			end
+		if (($combat~continue_empty_captures = true) and ($capturing_abandoned = true))
+			# Wait for ownership confirmation before reusing the cached attack list.
+			killalltriggers
+			settextlinetrigger empty_captured :empty_captured "The ship is abandoned! Its all yours!"
+			settexttrigger empty_command :empty_command "Command [TL="
+			send "z"&$cap_points&"*"
+			pause
+		end
 		setvar $sendattack "z"&$cap_points&"*  "
 		if ($player~startinglocation = "Citadel")
 			setvar $sendattack $sendattack&$refurbstring
@@ -704,6 +721,26 @@ else
 		:keepcapping
 	end
 
+end
+goto :capstoppingpoint
+
+:empty_captured
+if (currentline = "The ship is abandoned! Its all yours!")
+	setvar $combat~captured_empty true
+else
+	settextlinetrigger empty_captured :empty_captured "The ship is abandoned! Its all yours!"
+end
+pause
+
+:empty_command
+getword currentline $attack_prompt 1
+if ($attack_prompt <> "Command")
+	settexttrigger empty_command :empty_command "Command [TL="
+	pause
+end
+if ($combat~captured_empty = true)
+	setvar $player~emptyships[$empty_target_index] $player~corp
+	add $sector~myshipcount 1
 end
 goto :capstoppingpoint
 

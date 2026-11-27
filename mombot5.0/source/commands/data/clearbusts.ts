@@ -3,6 +3,7 @@ gosub :help~initialize
 setvar $help~help[1] $help~tab&"clearbusts"
 setvar $help~help[2] $help~tab&"  - Clears busts at least the configured number of server days old."
 setvar $help~help[3] $help~tab&"  - Undated busts are left alone."
+setvar $help~help[4] $help~tab&"  - Uses UTC BUSTTIME when present; otherwise uses legacy BUSTDATE."
 gosub :help~helpfile
 
 :clearbusts
@@ -23,10 +24,12 @@ end
 
 settextlinetrigger serverclock_am :serverclock " AM "
 settextlinetrigger serverclock_pm :serverclock " PM "
+getdatetime $clock_request_utc
 send "ct"
 pause
 
 :serverclock
+getdatetime $clock_response_utc
 killtrigger serverclock_am
 killtrigger serverclock_pm
 setvar $serverclock_line currentline
@@ -35,6 +38,9 @@ if ($player~current_prompt = "Citadel")
 	swaiton "Citadel command"
 else
 	swaiton "Command [TL"
+end
+if ($clock_response_utc < $clock_request_utc)
+	goto :badserverclock
 end
 
 getword $serverclock_line $server_time 1
@@ -138,6 +144,13 @@ if (($clock_delta < -86400) or ($clock_delta > 86400))
 end
 
 setvar $cutoff_day ($server_today - $game~clear_bust_days)
+# Use the request time so CTQ latency cannot clear a new bust just after midnight.
+setvar $cutoff_utc $clock_request_utc
+subtract $cutoff_utc $server_seconds
+setvar $retention_seconds $game~clear_bust_days
+subtract $retention_seconds 1
+multiply $retention_seconds 86400
+subtract $cutoff_utc $retention_seconds
 setvar $kept_busts 0
 setvar $undated_busts 0
 setvar $cleared_busts 0
@@ -146,30 +159,48 @@ while ($i <= sectors)
 	getsectorparameter $i "BUSTED" $busted
 	gosub :normalizebusted
 	if ($busted <> 0)
-		getsectorparameter $i "BUSTDATE" $bustdate
-		if (($bustdate <> "") and ($bustdate <> 0))
-			setvar $datevalue_text $bustdate
-			gosub :datevalue
-			setvar $bust_server_day $datevalue_value
-			# BUSTDATE is a client-local date, not a timestamp; an ahead server may be one day later.
-			if ($clock_delta > 0)
-				add $bust_server_day 1
-			end
-			if (($datevalue_valid = true) and ($bust_server_day <= $cutoff_day))
-				setsectorparameter $i "BUSTED" ""
-				setsectorparameter $i "FAKEBUST" ""
-				setsectorparameter $i "BUSTDATE" ""
-				add $cleared_busts 1
-			else
-				add $kept_busts 1
+		setvar $clear_bust false
+		setvar $undated_bust false
+		getsectorparameter $i "BUSTTIME" $busttime
+		if (($busttime <> "") and ($busttime <> 0))
+			isnumber $valid_busttime $busttime
+			getwordpos $busttime $decimal_pos "."
+			if (($valid_busttime = true) and ($decimal_pos = 0))
+				if (($busttime > 0) and ($busttime < $cutoff_utc))
+					setvar $clear_bust true
+				end
 			end
 		else
-			add $undated_busts 1
+			getsectorparameter $i "BUSTDATE" $bustdate
+			if (($bustdate <> "") and ($bustdate <> 0))
+				setvar $datevalue_text $bustdate
+				gosub :datevalue
+				setvar $bust_server_day $datevalue_value
+				# Preserve the date-only behavior for older databases and proxies.
+				if ($clock_delta > 0)
+					add $bust_server_day 1
+				end
+				if (($datevalue_valid = true) and ($bust_server_day <= $cutoff_day))
+					setvar $clear_bust true
+				end
+			else
+				setvar $undated_bust true
+				add $undated_busts 1
+			end
+		end
+		if ($clear_bust = true)
+			setsectorparameter $i "BUSTED" ""
+			setsectorparameter $i "FAKEBUST" ""
+			setsectorparameter $i "BUSTDATE" ""
+			setsectorparameter $i "BUSTTIME" ""
+			add $cleared_busts 1
+		elseif ($undated_bust <> true)
+			add $kept_busts 1
 		end
 	end
 	add $i 1
 end
-setvar $switchboard~message "Busts "&$game~clear_bust_days&"+ days old on server date "&$server_date&" (clock offset "&$clock_delta&"s): "&$cleared_busts&" cleared, "&$kept_busts&" kept, "&$undated_busts&" undated left alone.*"
+setvar $switchboard~message "Busts "&$game~clear_bust_days&"+ days old on server date "&$server_date&" (clock offset "&$clock_delta&"s from this computer): "&$cleared_busts&" cleared, "&$kept_busts&" kept, "&$undated_busts&" undated left alone.*"
 gosub :switchboard~switchboard
 halt
 
@@ -229,7 +260,10 @@ setvar $datevalue_leaps100 $datevalue_previous_year
 divide $datevalue_leaps100 100
 setvar $datevalue_leaps400 $datevalue_previous_year
 divide $datevalue_leaps400 400
-setvar $datevalue_value (($datevalue_previous_year * 365) + $datevalue_leaps4 - $datevalue_leaps100 + $datevalue_leaps400)
+setvar $datevalue_value ($datevalue_previous_year * 365)
+add $datevalue_value $datevalue_leaps4
+subtract $datevalue_value $datevalue_leaps100
+add $datevalue_value $datevalue_leaps400
 if ($datevalue_month = 1)
 	add $datevalue_value $datevalue_day
 elseif ($datevalue_month = 2)
@@ -239,21 +273,21 @@ elseif ($datevalue_month = 3)
 elseif ($datevalue_month = 4)
 	add $datevalue_value (90 + $datevalue_day)
 elseif ($datevalue_month = 5)
-	add $datevalue_value (121 + $datevalue_day)
+	add $datevalue_value (120 + $datevalue_day)
 elseif ($datevalue_month = 6)
-	add $datevalue_value (152 + $datevalue_day)
+	add $datevalue_value (151 + $datevalue_day)
 elseif ($datevalue_month = 7)
-	add $datevalue_value (182 + $datevalue_day)
+	add $datevalue_value (181 + $datevalue_day)
 elseif ($datevalue_month = 8)
-	add $datevalue_value (213 + $datevalue_day)
+	add $datevalue_value (212 + $datevalue_day)
 elseif ($datevalue_month = 9)
-	add $datevalue_value (244 + $datevalue_day)
+	add $datevalue_value (243 + $datevalue_day)
 elseif ($datevalue_month = 10)
-	add $datevalue_value (274 + $datevalue_day)
+	add $datevalue_value (273 + $datevalue_day)
 elseif ($datevalue_month = 11)
-	add $datevalue_value (305 + $datevalue_day)
+	add $datevalue_value (304 + $datevalue_day)
 elseif ($datevalue_month = 12)
-	add $datevalue_value (335 + $datevalue_day)
+	add $datevalue_value (334 + $datevalue_day)
 else
 	return
 end

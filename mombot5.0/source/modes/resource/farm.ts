@@ -42,6 +42,7 @@ setvar $help~help[36] $help~tab&"           {oc}   - Farm organic colonists"
 setvar $help~help[37] $help~tab&"           {ec}   - Farm equipment colonists"
 setvar $help~help[38] $help~tab&"          {fig}   - Farm fighters"
 setvar $help~help[39] $help~tab&"           {sh}   - Farm shields"
+setvar $help~help[40] $help~tab&"   Travel skips sectors on your avoid list at startup."
 gosub :help~helpfile
 
 getwordpos $bot~user_command_line $pos "silent"
@@ -118,7 +119,24 @@ gosub :planet~getplanetinfo
 setvar $startingplanet $planet~planet
 send "q"
 gosub :ship~getshipstats
+gosub :sector~getavoids
+setarray $farm_avoids sectors
+setvar $farm_avoid_index 0
+while ($farm_avoid_index < $sector~avoidcount)
+	add $farm_avoid_index 1
+	setvar $farm_avoid_sector $sector~avoids[$farm_avoid_index]
+	isnumber $test $farm_avoid_sector
+	if ($test = true) and ($farm_avoid_sector > 0) and ($farm_avoid_sector <= sectors)
+		setvar $farm_avoids[$farm_avoid_sector] true
+	end
+end
 send "l " & $startingplanet & "* c"
+if ($farm_avoids[$mysector] = true)
+	swaiton "Citadel command"
+	setvar $switchboard~message "Starting sector "&$mysector&" is avoided; no farm travel started.*"
+	gosub :switchboard~switchboard
+	halt
+end
 
 getwordpos $bot~parm1 $pos "balance"
 if ($pos > 0)
@@ -375,7 +393,16 @@ gosub :updatefarmlist
 :tryagain
 add $i 1
 while ($i <= $farmsectorcount)
+	setvar $tmpsec $farmsectorlist[$i]
+	if (($farmsectors[$tmpsec][1] <= 0) or ($oretofill <= 0)) and (($farmsectors[$tmpsec][2] <= 0) or ($orgtofill <= 0)) and (($farmsectors[$tmpsec][3] <= 0) or ($equtofill <= 0)) and ($farmsectors[$tmpsec][4] = false)
+		goto :tryagain
+	end
 	gosub :landstartingplanet
+	gosub :farmproductroom
+	setvar $tmpsec $farmsectorlist[$i]
+	if (($farmsectors[$tmpsec][1] <= 0) or ($oretofill <= 0)) and (($farmsectors[$tmpsec][2] <= 0) or ($orgtofill <= 0)) and (($farmsectors[$tmpsec][3] <= 0) or ($equtofill <= 0)) and ($farmsectors[$tmpsec][4] = false)
+		goto :tryagain
+	end
 	gosub :ensurecitadelforpwarp
 	setvar $planet~warpto $farmsectorlist[$i]
 	gosub :planet~pwarp
@@ -391,27 +418,6 @@ while ($i <= $farmsectorcount)
 
 	gosub :landstartingplanet
 
-	setvar $dothissector true
-	if ($farmfightersonly = true)
-		setvar $dothissector false
-		setvar $c 0
-		:farmcountloop
-		add $c 1
-		while ($c <= $planet~planetcount)
-			if ($planet~planets[$c] = $planet~planettofill)
-				goto :farmcountloop
-			end
-			if ($planet~planets[$c][3] > ($ship~ship_fighters_max / 10))
-				setvar $dothissector true
-			end
-			add $c 1
-		end
-	end
-
-	if ($dothissector = false)
-		goto :tryagain
-	end
-
 	gosub :player~currentprompt
 	if ($player~current_prompt = "Citadel")
 		send "q"
@@ -422,6 +428,19 @@ while ($i <= $farmsectorcount)
 	add $j 1
 	while ($j <= $planet~planetcount)
 		setvar $planet~planettostrip $planet~planets[$j]
+		if ($farmfightersonly = true)
+			if ($planet~planettostrip <= 0) or ($planet~planettostrip = $planet~planettofill) or ($planet~planets[$j][3] <= ($ship~ship_fighters_max / 10))
+				goto :tryagain2
+			end
+		end
+		if ($planet~planettostrip > 0) and ($planet~planettostrip <= $farm_maxplanet)
+			setvar $farm_list_index $farmplanetindex[$planet~planettostrip]
+			if ($farm_list_index > 0)
+				if (($planet~planetlist[$farm_list_index][8] <= 0) or ($oretofill <= 0)) and (($planet~planetlist[$farm_list_index][9] <= 0) or ($orgtofill <= 0)) and (($planet~planetlist[$farm_list_index][10] <= 0) or ($equtofill <= 0)) and ($planet~emptyfuelcolos = false) and ($planet~emptyorgcolos = false) and ($planet~emptyequcolos = false) and ($planet~emptyfigs = false) and ($planet~emptyshields = false)
+					goto :tryagain2
+				end
+			end
+		end
 		:restrip
 		if ($planet~planettostrip <> $planet~planettofill)
 			setvar $strip~resume_requested false
@@ -438,6 +457,9 @@ while ($i <= $farmsectorcount)
 		end
 		gosub :landstartingplanet
 		gosub :checkfull
+		if ($farmretrystrip = true)
+			goto :restrip
+		end
 		if ($farmplanetdone = true)
 			goto :finishfarmplanet
 		end
@@ -495,64 +517,54 @@ end
 :updatefarmlist
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 gosub :planet~getplanets
-setarray $farmsectors sectors
+gosub :farmproductroom
+# Track useful product categories per sector and index TL entries by planet number.
+setarray $farmsectors sectors 4
 setarray $farmsectorlist $sectorcount
 setvar $farmsectorcount 0
-setvar $p 0
+setvar $farm_maxplanet 0
+setvar $farm_list_index 0
+while ($farm_list_index < $planet~planetlistcount)
+	add $farm_list_index 1
+	if ($planet~planetlist[$farm_list_index] > $farm_maxplanet)
+		setvar $farm_maxplanet $planet~planetlist[$farm_list_index]
+	end
+end
+if ($farm_maxplanet < 1)
+	setvar $farm_maxplanet 1
+end
+setarray $farmplanetindex $farm_maxplanet
+setvar $farm_list_index 0
 :nextfarmplanet
-while ($p < $planet~planetlistcount)
-	add $p 1
-	setvar $tmpsec $planet~planetlist[$p][1]
-	if ($farmsectors[$tmpsec] = 1) or ($secindex[$tmpsec] = 0)
+while ($farm_list_index < $planet~planetlistcount)
+	add $farm_list_index 1
+	if ($planet~planetlist[$farm_list_index] < 1)
 		goto :nextfarmplanet
 	end
-	if ($planet~planetlist[$p][8] > 0) and ($planet~emptyfuel = true)
+	setvar $farmplanetindex[$planet~planetlist[$farm_list_index]] $farm_list_index
+	setvar $tmpsec $planet~planetlist[$farm_list_index][1]
+	if ($tmpsec < 1) or ($tmpsec > sectors)
+		goto :nextfarmplanet
+	end
+	if ($secindex[$tmpsec] = 0) or ($farm_avoids[$tmpsec] = true) or ($planet~planetlist[$farm_list_index] = $planet~planettofill)
+		goto :nextfarmplanet
+	end
+	if ($planet~planetlist[$farm_list_index][8] > 0) and ($oretofill > 0)
+		setvar $farmsectors[$tmpsec][1] true
+	end
+	if ($planet~planetlist[$farm_list_index][9] > 0) and ($orgtofill > 0)
+		setvar $farmsectors[$tmpsec][2] true
+	end
+	if ($planet~planetlist[$farm_list_index][10] > 0) and ($equtofill > 0)
+		setvar $farmsectors[$tmpsec][3] true
+	end
+	if (($planet~planetlist[$farm_list_index][5] > 0) and ($planet~emptyfuelcolos = true)) or (($planet~planetlist[$farm_list_index][6] > 0) and ($planet~emptyorgcolos = true)) or (($planet~planetlist[$farm_list_index][7] > 0) and ($planet~emptyequcolos = true)) or (($planet~planetlist[$farm_list_index][11] > 0) and ($planet~emptyfigs = true)) or (($planet~planetlist[$farm_list_index][4] > 0) and ($planet~emptyshields = true))
+		setvar $farmsectors[$tmpsec][4] true
+	end
+	if ($farmsectors[$tmpsec] = 0) and (($farmsectors[$tmpsec][1] > 0) or ($farmsectors[$tmpsec][2] > 0) or ($farmsectors[$tmpsec][3] > 0) or ($farmsectors[$tmpsec][4] = true))
 		setvar $farmsectors[$tmpsec] 1
 		add $farmsectorcount 1
 		setvar $farmsectorlist[$farmsectorcount] $tmpsec
-		goto :nextfarmplanet
-	end
-	if ($planet~planetlist[$p][9] > 0) and ($planet~emptyorganics = true)
-		setvar $farmsectors[$tmpsec] 1
-		add $farmsectorcount 1
-		setvar $farmsectorlist[$farmsectorcount] $tmpsec
-		goto :nextfarmplanet
-	end
-	if ($planet~planetlist[$p][10] > 0) and ($planet~emptyequipment = true)
-		setvar $farmsectors[$tmpsec] 1
-		add $farmsectorcount 1
-		setvar $farmsectorlist[$farmsectorcount] $tmpsec
-		goto :nextfarmplanet
-	end
-	if ($planet~planetlist[$p][5] > 0) and ($planet~emptyfuelcolos = true)
-		setvar $farmsectors[$tmpsec] 1
-		add $farmsectorcount 1
-		setvar $farmsectorlist[$farmsectorcount] $tmpsec
-		goto :nextfarmplanet
-	end
-	if ($planet~planetlist[$p][6] > 0) and ($planet~emptyorgcolos = true)
-		setvar $farmsectors[$tmpsec] 1
-		add $farmsectorcount 1
-		setvar $farmsectorlist[$farmsectorcount] $tmpsec
-		goto :nextfarmplanet
-	end
-	if ($planet~planetlist[$p][7] > 0) and ($planet~emptyequcolos = true)
-		setvar $farmsectors[$tmpsec] 1
-		add $farmsectorcount 1
-		setvar $farmsectorlist[$farmsectorcount] $tmpsec
-		goto :nextfarmplanet
-	end
-	if ($planet~planetlist[$p][11] > 0) and ($planet~emptyfigs = true)
-		setvar $farmsectors[$tmpsec] 1
-		add $farmsectorcount 1
-		setvar $farmsectorlist[$farmsectorcount] $tmpsec
-		goto :nextfarmplanet
-	end
-	if ($planet~planetlist[$p][4] > 0) and ($planet~emptyshields = true)
-		setvar $farmsectors[$tmpsec] 1
-		add $farmsectorcount 1
-		setvar $farmsectorlist[$farmsectorcount] $tmpsec
-		goto :nextfarmplanet
 	end
 end
 return
@@ -620,19 +632,21 @@ setvar $balance_total_moved 0
 setvar $balance_sector_index 0
 while ($balance_sector_index < $sectorcount)
 	add $balance_sector_index 1
-	gosub :balance_land_start_citadel
-	setvar $planet~warpto $sector[$balance_sector_index]
-	gosub :planet~pwarp
-	if ($planet~pwarpsuccess = true)
-		send "qqq**"
-		gosub :planet~countplanets
-		if ($planet~planetcount > 1)
-			gosub :balance_scan_sector
-			gosub :balance_process_sector
+	if ($farm_avoids[$sector[$balance_sector_index]] <> true)
+		gosub :balance_land_start_citadel
+		setvar $planet~warpto $sector[$balance_sector_index]
+		gosub :planet~pwarp
+		if ($planet~pwarpsuccess = true)
+			send "qqq**"
+			gosub :planet~countplanets
+			if ($planet~planetcount > 1)
+				gosub :balance_scan_sector
+				gosub :balance_process_sector
+			end
+		else
+			setvar $switchboard~message "Farm balance could not pwarp to sector "&$sector[$balance_sector_index]&"; skipping.*"
+			gosub :switchboard~switchboard
 		end
-	else
-		setvar $switchboard~message "Farm balance could not pwarp to sector "&$sector[$balance_sector_index]&"; skipping.*"
-		gosub :switchboard~switchboard
 	end
 end
 gosub :balance_land_start_citadel
@@ -1625,9 +1639,8 @@ killtrigger farmretryrestore
 return
 		
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-:checkfull
+:farmproductroom
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-setvar $skipsector false
 if ($planet~emptyfuel > 0)
 	if (($farmfill_limit_active = true) and ($farmfill_product = 1))
 		setvar $oretofill ($farmfill_target - $planet~planet_fuel)
@@ -1679,6 +1692,13 @@ if ($planet~emptyequipment > 0)
 else
 	setvar $equtofill 0
 end
+return
+
+#-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+:checkfull
+#-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+setvar $farmretrystrip false
+gosub :farmproductroom
 if ($planet~emptyfigs > 0)
 	setvar $figstofill ($planet~planet_fighters_max - $planet~planet_fighters)
 	if ($planet~planet_fighters_max > 0) and (($planet~planet_fighters * 100) > ($planet~planet_fighters_max * 99))
@@ -1709,11 +1729,11 @@ if ($planet~emptyfigs > 0)
 		waiton "{" & $bot~bot_name & "} - fighters moved"
 		setvar $figstofill $planet~planet_fighters_max
 
-		setvar $planet~warpto $sector[$i]
+		setvar $planet~warpto $farmsectorlist[$i]
 		gosub :ensurecitadelforpwarp
 		gosub :planet~pwarp
 		if ($planet~pwarpsuccess = false)
-			setvar $switchboard~message "Unable to pwarp to sector "&$sector[$i]&"*"
+			setvar $switchboard~message "Unable to pwarp to sector "&$farmsectorlist[$i]&"*"
 			gosub :switchboard~switchboard
 			halt
 		end
@@ -1723,7 +1743,8 @@ if ($planet~emptyfigs > 0)
 			send "q"
 			swaiton "Planet command"
 		end
-		goto :restrip
+		setvar $farmretrystrip true
+		return
 	end
 else
 	setvar $figstofill 0
@@ -1762,9 +1783,6 @@ if ($oretofill <= 0) and ($orgtofill <= 0) and ($equtofill <= 0) and ($fuelcolst
 	if ($figstofill <= 0)
 		setvar $farmplanetdone true
 		return
-	end
-	if ($farmfightersonly = true) and ($j <= $planet~planetcount) and ($planet~planets[$j][3] < ($ship~ship_fighters_max / 10))
-		setvar $skipsector true
 	end
 end
 return
@@ -1895,4 +1913,5 @@ include "source\include\help"
 include "source\include\ship"
 include "source\include\player"
 include "source\include\planet"
+include "source\include\sector"
 include "source\include\switchboard.ts"

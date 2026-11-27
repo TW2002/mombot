@@ -11,9 +11,11 @@
        - [cycles]  - number of cycles             - default is max
        - [override] - allows product buydowns with less than 200 holds
           
-       - buy [hardware] {amount}
+       - buy [hardware] {amount} {dump}
        - [hardware]- [fig]hters or [sh]ields or [m]ines
        - [amount]  - number to purchase, default is maximum
+       - Use dump with fighters to dump to sector when the planet fills.
+       - Example: buy fig 10000000 dump
            
        - Originally written by Cherokee.     
        - Now integrated with EP Haggle if it is running 

@@ -198,8 +198,17 @@ end
 gosub :sector~getsectordata
 setvar $player~startinglocation "Citadel"
 if (($sector~realtradercount > ($sector~corpiecount + $sector~defenderships)) or ((($sector~emptyshipcount > $sector~myshipcount) and ($capemptyships = true))) or (($sector~faketradercount > $sector~federalcount) and ($player~cappingaliens = true)))
+	setvar $combat~continue_empty_captures false
+	if (($player~onetap <> true) and ($player~slowmo <> true) and ($player~unloader <> true))
+		setvar $combat~continue_empty_captures true
+	end
 	gosub :combat~fastcapture
 	gosub :player~quikstats
+	while (($combat~captured_empty = true) and ($player~fighters > 0) and ($player~current_prompt = "Command"))
+		setvar $player~startinglocation "Command"
+		gosub :combat~fastcapture
+		gosub :player~quikstats
+	end
 	if ($player~current_prompt = "Command")
 		send " l " $planet~planet " * n n * j m * * * j c  *  "
 		gosub :player~quikstats

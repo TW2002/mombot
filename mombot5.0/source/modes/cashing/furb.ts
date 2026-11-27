@@ -108,6 +108,7 @@ else
 		getword currentline $isbustship 1
 		if ($isbustship = $bustship)
 			getword currentline $bustloc 2
+			send " "
 			if ($bustloc = stardock)
 				setvar $switchboard~message "Cannot Furb StarDock Sector*"
 				gosub :switchboard~switchboard
@@ -359,6 +360,7 @@ getword currentline $isbustship 1
 if ($isbustship = $bustship)
 
 	getword currentline $bustloc 2
+	send " "
 	if ($bustloc = stardock)
 		setvar $switchboard~message "Cannot Furb StarDock Sector*"
 		gosub :switchboard~switchboard
@@ -473,6 +475,7 @@ killtrigger firstship
 gettext currentline $name "Ships   : " " [Owned by]"
 if ($name = $shipname)
 	setvar $foundn 1
+	send " "
 	goto :doneships
 end
 setvar $shiplisti 1
@@ -489,6 +492,7 @@ killtrigger doneships
 gettext currentline $name "          " " [Owned by]"
 if ($name = $shipname)
 	setvar $foundn $shiplisti
+	send " "
 	goto :doneships
 end
 
@@ -716,6 +720,7 @@ killtrigger nofurb2
 getword currentline $isdock 2
 if ($isdock = stardock)
 	getword currentline $furb 1
+	send " "
 end
 
 :listend

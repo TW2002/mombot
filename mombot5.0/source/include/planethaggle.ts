@@ -1466,9 +1466,12 @@ if ($planethaggle~startinglocation = "Citadel")
 	send "L "&$planet~planet&"* "
 	gosub :planet~getplanetinfo
 	send "c "
+	swaiton "Citadel command"
+	setvar $player~current_prompt "Citadel"
 elseif ($planethaggle~startinglocation = "Planet")
 	send "L "&$planet~planet&"* "
 	gosub :planet~getplanetinfo
+	setvar $player~current_prompt "Planet"
 end
 return
 

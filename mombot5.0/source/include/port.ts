@@ -179,6 +179,7 @@ if (port.exists[$port~sector] <> true)
 	return
 else
 	setvar $port~foundport true
+	setvar $port~noport 0
 end
 
 if (port.buyfuel[$port~sector] = true)

@@ -19,6 +19,7 @@ setvar $help~help[12] $help~tab&"    [destroyports]   destroys every port it dra
 setvar $help~help[13] $help~tab&"                     have enough fighters"
 setvar $help~help[14] $help~tab&"    [bubble]         only visits bubble sectors  "
 setvar $help~help[15] $help~tab&"    [all]            attempts to do all planets in sector  "
+setvar $help~help[16] $help~tab&"Only visits ports with at least 80% of their fuel available."
 gosub :help~helpfile
 
 setvar $switchboard~bot_name $switchboard~bot_name
@@ -190,7 +191,7 @@ while ($bottom <= $top)
 			gosub :player~quikstats
 		end
 	end
-	if (($checkedports[$focus] <> true) and (port.exists[$focus] = true) and (port.class[$focus] > 0) and (((port.fuel[$focus] >= $minimumfuel) and (port.buyfuel[$focus] = false)) and ($isbusted <> true) and ($isbubble = true)))
+	if (($checkedports[$focus] <> true) and (port.exists[$focus] = true) and (port.class[$focus] > 0) and (port.percentfuel[$focus] >= 80) and (((port.fuel[$focus] >= $minimumfuel) and (port.buyfuel[$focus] = false)) and ($isbusted <> true) and ($isbubble = true)))
 		# fig found 0 hops
 		setvar $nearfig $focus
 		setvar $checkedports[$nearfig] true

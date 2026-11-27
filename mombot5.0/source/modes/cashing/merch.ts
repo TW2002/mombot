@@ -282,26 +282,40 @@ gosub :haggle~restoreautohaggle
 if ($merchant~automerch_child = true)
 	setvar $merchant~automerch_sales $merchant~sectors_completed
 	savevar $merchant~automerch_sales
-	setvar $merchant~remaining_product false
-	if ($merchant~sellingorg = true) and ($planet~planet_organics >= $merchant~minprod)
-		setvar $merchant~remaining_product true
+	setvar $merchant~automerch_revenue $merchant~session_revenue
+	setvar $merchant~automerch_revenue_known $planet~planetnegotiate
+	savevar $merchant~automerch_revenue
+	savevar $merchant~automerch_revenue_known
+	setvar $merchant~automerch_exhausted ""
+	# An exhausted search runs past the file or the end of the port queue.
+	if ($merchant~creditstop <> true) and ($merchant~fuelstop <> true)
+		if (($merchant~use_file = true) and ($merchant~sector_idx > $merchant~sectors)) or (($merchant~use_file <> true) and ($merchant~bottom > $merchant~top))
+			if ($merchant~sellingorg = true) and ($planet~planet_organics >= $merchant~minprod)
+				setvar $merchant~automerch_exhausted "o"
+			end
+			if ($merchant~sellingequip = true) and ($planet~planet_equipment >= $merchant~minprod)
+				setvar $merchant~automerch_exhausted $merchant~automerch_exhausted&"e"
+			end
+		end
 	end
-	if ($merchant~sellingequip = true) and ($planet~planet_equipment >= $merchant~minprod)
-		setvar $merchant~remaining_product true
-	end
+	savevar $merchant~automerch_exhausted
 
 	if ($merchant~creditstop = true)
 		setvar $merchant~automerch_result "credit_stop"
 	elseif ($merchant~fuelstop = true)
 		setvar $merchant~automerch_result "fuel_stop"
+	elseif ($merchant~automerch_exhausted <> "")
+		if ($merchant~sectors_completed > 0)
+			setvar $merchant~automerch_result "sold_no_eligible_ports"
+		else
+			setvar $merchant~automerch_result "no_eligible_ports"
+		end
 	elseif ($merchant~started_with_product <> true)
 		setvar $merchant~automerch_result "below_minimum"
-	elseif ($merchant~sectors_completed <= 0)
-		setvar $merchant~automerch_result "no_eligible_ports"
-	elseif ($merchant~remaining_product = true)
-		setvar $merchant~automerch_result "sold_no_eligible_ports"
-	else
+	elseif ($merchant~sectors_completed > 0)
 		setvar $merchant~automerch_result "sold"
+	else
+		setvar $merchant~automerch_result "no_sale"
 	end
 	savevar $merchant~automerch_result
 end

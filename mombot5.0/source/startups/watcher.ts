@@ -47,6 +47,7 @@ settextlinetrigger  capturelevelplanet  :capturelevelplanet " Level "
 settextlinetrigger  capturenolevelplanet  :capturenolevelplanet " No Citadel"
 settextlinetrigger  emergency_reboot      :emergency_reboot "<EMERGENCY REBOOT>"&$bot~bot_password
 settextlinetrigger  shipdestroyed         :shipdestroyed "You will have to start over from scratch!"
+setslinetrigger characterdied :characterdied "You Have Died..."
 setslinetrigger  getplanetnumberraw    :setplanetnumberraw "Land on which planet <Q to abort> ? "
 setslinetrigger  getshipnumberraw       :setshipnumberraw "Choose which ship to beam to (Q=Quit) "
 killtrigger         checkifbotalive
@@ -66,11 +67,16 @@ settextlinetrigger underattack2 :underattack "is powering up weapons systems!"
 pause
 
 :underattack
+gosub :checkmail
+if ($mail_line = true)
+	goto :endunderattack
+end
 getword currentline $bot~watcher_first_word 1
 getwordpos currentline $bot~watcher_log_header_pos "Received from Shipboard Computers"
 if (($bot~watcher_first_word <> ">") and ($bot~watcher_log_header_pos <= 0))
 	setvar $bot~redalert true
 end
+:endunderattack
 killtrigger underattack1
 killtrigger underattack2
 settextlinetrigger underattack1 :underattack "Shipboard Computers"
@@ -78,6 +84,10 @@ settextlinetrigger underattack2 :underattack "is powering up weapons systems!"
 pause
 
 :foundbigbubble
+gosub :checkmail
+if ($mail_line = true)
+	goto :endfoundbigbubble
+end
 gettext currentline $bsec " Door: " " Internal Sec:"
 isnumber $test $bsec
 if ($test = true)
@@ -91,10 +101,15 @@ if ($test = true)
 		setsectorparameter $bsec "BUBBLEINT" $int
 	end
 end
+:endfoundbigbubble
 settextlinetrigger foundbigbubble :foundbigbubble "[Found Big Bubble]"
 pause
 
 :foundbigtunnel
+gosub :checkmail
+if ($mail_line = true)
+	goto :endfoundbigtunnel
+end
 gettext currentline $dsec1 "Door 1: " " Door 2:"
 gettext currentline $dsec2 "Door 2: " " Internal"
 isnumber $test $dsec1
@@ -112,35 +127,56 @@ if ($test = true)
 		setsectorparameter $dsec2 "TUNNELINT" $int
 	end
 end
+:endfoundbigtunnel
 settextlinetrigger foundbigtunnel :foundbigtunnel "[Found Big Tunnel]"
 pause
 
 :manualsubspace
+gosub :checkmail
+if ($mail_line = true)
+	goto :endmanualsubspace
+end
 gettext currentline&"  [XX][XX][XX]" $bot~subspace "Ok, you will send and receive sub-space messages on channel " " now.  [XX][XX][XX]"
 savevar $bot~subspace
+:endmanualsubspace
 settextlinetrigger manualsubspace :manualsubspace "Ok, you will send and receive sub-space messages on channel "
 pause
 
 :busted
+gosub :checkmail
+if ($mail_line = true)
+	goto :endbusted
+end
 loadvar $player~current_sector
 setsectorparameter $player~current_sector "BUSTED" true
 setsectorparameter 1 "LRA" $player~current_sector
+:endbusted
 settextlinetrigger busted :busted "For getting caught your alignment went down by"
 pause
 
 :fakebusted
+gosub :checkmail
+if ($mail_line = true)
+	goto :endfakebusted
+end
 loadvar $player~current_sector
 setsectorparameter $player~current_sector "BUSTED" true
 setsectorparameter $player~current_sector "FAKEBUST" true
+:endfakebusted
 settextlinetrigger fakebusted :fakebusted "(You realize the guards saw you last time!)"
 settextlinetrigger fakebusted2 :fakebusted "(You suddenly remember that you were caught stealing here before)"
 pause
 
 :lracheck
+gosub :checkmail
+if ($mail_line = true)
+	goto :endlracheck
+end
 killtrigger lracheck
 killtrigger lracheck2
 loadvar $player~current_sector
 setsectorparameter 1 "LRA" $player~current_sector
+:endlracheck
 settextlinetrigger lracheck :lracheck "For stealing from this port, your alignment"
 settextlinetrigger lracheck2 :lracheck "For robbing this port, your alignment"
 pause
@@ -195,6 +231,10 @@ settextlinetrigger  federase        :federasefig        "The Federation We destr
 pause
 
 :erasefig
+gosub :checkmail
+if ($mail_line = true)
+	goto :enderasefig
+end
 setvar $line currentline
 setvar $ansi_line currentansiline
 cuttext $line&"     " $spoof 1 2
@@ -243,6 +283,10 @@ settextlinetrigger      warpfigerase        :erasewarpfig       "You do not have
 pause
 
 :limpsave
+gosub :checkmail
+if ($mail_line = true)
+	goto :endsavelimp
+end
 setvar $line currentline
 cuttext $line&"     " $spoof 1 2
 cuttext $line&"     " $spoof2 1 1
@@ -272,6 +316,10 @@ settextlinetrigger  limpsave		:limpsave	"Limpet mine in "
 pause
 
 :armidsave
+gosub :checkmail
+if ($mail_line = true)
+	goto :endsavearmid
+end
 setvar $line currentline
 setvar $ansi_line currentansiline
 cuttext $line&"     " $spoof 1 2
@@ -305,6 +353,10 @@ settextlinetrigger 	armidsave 		:armidsave "Your mines in "
 pause
 
 :fightersave
+gosub :checkmail
+if ($mail_line = true)
+	goto :endfightersave
+end
 setvar $line currentline
 setvar $ansi_line currentansiline
 cuttext $line&"     " $spoof 1 2
@@ -484,6 +536,10 @@ settextlinetrigger  pgridremove    :pgridremove   "Unsuccessful P-grid into sect
 pause
 
 :ferrengihitcorp
+gosub :checkmail
+if ($mail_line = true)
+	goto :endferrengihitcorp
+end
 setvar $line currentline
 cuttext $line&"     " $spoof 1 2
 cuttext $line&"     " $spoof2 1 1
@@ -507,6 +563,10 @@ settextlinetrigger ferrengihitcorp :ferrengihitcorp "Your Corp's fighters in sec
 pause
 
 :ferrengihitpers
+gosub :checkmail
+if ($mail_line = true)
+	goto :endferrengihitpers
+end
 setvar $line currentline
 cuttext $line&"     " $spoof 1 2
 cuttext $line&"     " $spoof2 1 1
@@ -560,6 +620,10 @@ return
 
 # ============================== START GET PLANET STATS TRIGGERS==============================
 :setplanetnumber
+gosub :checkmail
+if ($mail_line = true)
+	goto :endsetplanetnumber
+end
 getwordpos rawpacket $pos "Planet " & #27 & "[1;33m#" & #27 & "[36m"
 if ($pos > 0)
 	gettext rawpacket $planet~planet "Planet " & #27 & "[1;33m#" & #27 & "[36m" #27 & "[0;32m in sector "
@@ -569,6 +633,7 @@ if ($pos > 0)
 		setsectorparameter $planet~planet "PSECTOR" currentsector
 	end
 end
+:endsetplanetnumber
 settextlinetrigger  getplanetnumber :setplanetnumber    "Planet #"
 pause
 # =============================== END GET PLANET STATS TRIGGERS===============================
@@ -592,6 +657,10 @@ pause
 # ============================ END CHECK SECTOR DATA ========================================
 # ============================== START GET SHIP STATS TRIGGERS==============================
 :setshipoffensiveodds
+gosub :checkmail
+if ($mail_line = true)
+	goto :endsetshipoffensiveodds
+end
 getwordpos currentansiline $pos "[0;31m:[1;36m1"
 if ($pos > 0)
 	gettext currentansiline $ship~ship_offensive_odds "Offensive Odds[1;33m:[36m " "[0;31m:[1;36m1"
@@ -615,10 +684,15 @@ else
 		savevar $ship~ship_fighters_max
 	end
 end
+:endsetshipoffensiveodds
 settextlinetrigger  getshipstats    :setshipoffensiveodds   "Offensive Odds: "
 pause
 
 :setshipmaxfigattack
+gosub :checkmail
+if ($mail_line = true)
+	goto :endsetshipmaxfigattack
+end
 getwordpos currentansiline $pos "[0m[32m Max Figs Per Attack[1;33m:[36m"
 if ($pos > 0)
 	gettext currentansiline $ship~ship_max_attack "[0m[32m Max Figs Per Attack[1;33m:[36m" "[0;32mTransWarp"
@@ -632,12 +706,17 @@ else
 		savevar $ship~ship_max_attack
 	end
 end
+:endsetshipmaxfigattack
 settextlinetrigger  getshipmaxfighters  :setshipmaxfigattack    " TransWarp Drive:   "
 pause
 # ============================== END GET SHIP STATS TRIGGERS==============================
 return
 
 :capturelevelplanet
+gosub :checkmail
+if ($mail_line = true)
+	goto :endcapturelevelplanet
+end
 #do better ansi checks for spoofing
 getwordpos currentansiline $pos "[32mLevel [1;33m"
 if ($pos > 0)
@@ -655,10 +734,15 @@ if ($pos > 0)
 		end
 	end
 end
+:endcapturelevelplanet
 settextlinetrigger  capturelevelplanet  :capturelevelplanet " Level "
 pause
 
 :capturenolevelplanet
+gosub :checkmail
+if ($mail_line = true)
+	goto :endcapturenolevelplanet
+end
 getwordpos currentansiline $pos "[32m No Citadel"
 if ($pos > 0)
 	getword currentline $planet~planet_sector 1
@@ -675,10 +759,45 @@ if ($pos > 0)
 		end
 	end
 end
+:endcapturenolevelplanet
 settextlinetrigger  capturenolevelplanet  :capturenolevelplanet " No Citadel"
 pause
 
+:characterdied
+gosub :checkmail
+if ($mail_line = true)
+	setslinetrigger characterdied :characterdied "You Have Died..."
+	pause
+end
+setvar $bot~isshipdestroyed true
+savevar $bot~isshipdestroyed
+setvar $bot~do_not_resuscitate true
+savevar $bot~do_not_resuscitate
+setvar $bot~dorelog false
+savevar $bot~dorelog
+setvar $dorelog false
+savevar $dorelog
+echo "Mombot stopped: you have died.**"
+if (isnativebot = true)
+	nativebot stop
+else
+	listactivescripts $scripts
+	setvar $i 1
+	while ($i <= $scripts)
+		getwordpos "<><><>"&$scripts[$i] $pos "<><><>mombot"
+		if ($pos > 0)
+			stop $scripts[$i]
+		end
+		add $i 1
+	end
+end
+halt
+
 :shipdestroyed
+gosub :checkmail
+if ($mail_line = true)
+	goto :endshipdestroyed
+end
 getwordpos currentansiline $pos "[32mYou will have to start over"
 if ($pos > 0)
 	setvar $bot~isshipdestroyed true
@@ -721,10 +840,16 @@ if ($pos > 0)
 	end
 end
 
+:endshipdestroyed
 settextlinetrigger  shipdestroyed         :shipdestroyed "You will have to start over from scratch!"
 pause
 
 :emergency_reboot
+gosub :checkmail
+if ($mail_line = true)
+	settextlinetrigger emergency_reboot :emergency_reboot "<EMERGENCY REBOOT>"&$bot~bot_password
+	pause
+end
 loadvar $bot~subspace
 loadvar $bot~bot_name
 loadvar $bot~bot_password
@@ -763,6 +888,14 @@ pause
 load "scripts\"&$bot~mombot_directory&"\"&$boot_this
 settextlinetrigger  emergency_reboot      :emergency_reboot "<EMERGENCY REBOOT>"&$bot~bot_password
 pause
+
+# Mail is quoted with >; never replay its events into live bot/database state.
+:checkmail
+getword currentline $mail_first_word 1
+getword currentline $mail_second_word 2
+cuttext $mail_first_word&" " $mail_first_char 1 1
+setvar $mail_line (($mail_first_char = ">") or (($mail_first_word = "Received") and ($mail_second_word = "from")))
+return
 
 :checkifbotalive
 loadvar $bot~do_not_resuscitate

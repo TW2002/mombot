@@ -19,14 +19,14 @@ setvar $help~help[6]  $help~tab&"         "
 setvar $help~help[7]  $help~tab&"Options: "
 setvar $help~help[8]  $help~tab&"   {neg/hold}    Determines planet negotiate or hold selling"
 setvar $help~help[9]  $help~tab&"   {docim}       Does cim before starting route"
-setvar $help~help[10] $help~tab&"   {upgradefuel} Upgrades fuel ports selling fuel"
+setvar $help~help[10] $help~tab&"   {upgradefuel} Max fuel sellers (requires buyfuel)"
 setvar $help~help[11] $help~tab&"     {haggle}    Uses native haggle for trading"
 setvar $help~help[12] $help~tab&"   {nohaggle}    Doesn't haggle when buying product"
 setvar $help~help[13] $help~tab&"    {buyfuel}    Buys fuel during travels"
 setvar $help~help[14] $help~tab&"   {sellfuel}    Sells fuel during travels"
 setvar $help~help[15] $help~tab&"       {grid}    Surround grid as you go"
 setvar $help~help[16] $help~tab&"        {rob}    Rob ports after buying down"
-setvar $help~help[17] $help~tab&"    {upgrade}    Slowly upgrade each port as it goes"
+setvar $help~help[17] $help~tab&"    {upgrade}    Max org/equ sellers; fuel sellers with buyfuel"
 setvar $help~help[18] $help~tab&"    {skipcim}    Trusts database port data; skips remote port checks"
 gosub :help~helpfile
 
@@ -88,15 +88,12 @@ end
 getwordpos " "&$bot~user_command_line&" " $pos " upgrade "
 if ($pos > 0)
 	setvar $merchant~upgrade true
-	setvar $merchant~upfuel true
-	setvar $merchant~uporg true
-	setvar $merchant~upequ true
 else
 	setvar $merchant~upgrade false
-	setvar $merchant~upfuel false
-	setvar $merchant~uporg false
-	setvar $merchant~upequ false
 end
+setvar $merchant~upfuel false
+setvar $merchant~uporg false
+setvar $merchant~upequ false
 
 getwordpos $bot~user_command_line $pos "hold"
 if ($pos > 0)
@@ -108,7 +105,6 @@ end
 getwordpos $bot~user_command_line $pos "upgradefuel"
 if ($pos > 0)
 	setvar $merchant~upfuel_fuel true
-	setvar $merchant~upfuel true
 else
 	setvar $merchant~upfuel_fuel false
 end
@@ -174,7 +170,13 @@ setvar $merchant~sellingfuel $merchant~sellfuel
 
 gosub :merchant~merchant
 send "p"&$startingsector&"*y"
-setvar $switchboard~message "Travelling Salesman completed.*"
+format $merchant~session_profit $salesman_profit "NUMBER"
+if ($merchant~creditstop = true)
+	setvar $switchboard~message "Travelling Salesman stopped: insufficient credits to max the next selling product.*"
+else
+	setvar $switchboard~message "Travelling Salesman completed.*"
+end
+setvar $switchboard~message $switchboard~message&"Net profit: "&$salesman_profit&" credits (sales less purchases and port upgrades).*"
 gosub :switchboard~switchboard
 gosub :haggle~restoreautohaggle
 halt

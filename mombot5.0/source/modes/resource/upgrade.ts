@@ -12,6 +12,7 @@ setvar $help~help[9]  $help~tab&" "
 setvar $help~help[10]  $help~tab&"   Upgrades all planets in sector by default. "
 setvar $help~help[11]  $help~tab&"   {planets} will only upgrade the specified planets"
 setvar $help~help[12]  $help~tab&"   {ignore [planets]} will skip the specified planets"
+setvar $help~help[13]  $help~tab&"   {reclaim:[planet]} borrows colonists from that planet and returns them."
 gosub :help~helpfile
 
 gosub :player~quikstats
@@ -52,13 +53,29 @@ setarray $upgrade~cachesector 2000
 setarray $upgrade~cacheamount 2000 3
 setarray $upgrade~cachecolo 2000 3
 setvar $upgrade~cachecount 0
+loadvar $planet~planet_file
+fileexists $upgrade~planetfileexists $planet~planet_file
+if ($upgrade~planetfileexists)
+	readtoarray $planet~planet_file $upgrade~planettypes
+end
 
 setvar $index 0
+setvar $upgrade~reclaim_planet 0
 while ($index < 50)
 	add $index 1
 	getword $upgrade~commandline $tmp $index "%%%"
 	if ($tmp = "%%%")
 		goto :end_ignoreloop
+	end
+	getwordpos $tmp $pos "reclaim:"
+	if ($pos = 1)
+		cuttext $tmp $upgrade~reclaim_planet 9 999
+		isnumber $isnumber $upgrade~reclaim_planet
+		if ($isnumber <> true) or ($upgrade~reclaim_planet <= 0)
+			setvar $switchboard~message "Invalid registry for reclaim: option.*"
+			gosub :switchboard~switchboard
+			halt
+		end
 	end
 	if ($tmp <> "ignore")
 		if ($tmp <> "upgrade")
@@ -111,12 +128,27 @@ setvar $planetupgrade~failed 0
 logging off
 gosub :sector~voidadjacent
 gosub :planetloop
+gosub :player~currentprompt
+if ($player~current_prompt = "Citadel")
+	send "q"
+	swaiton "Planet command"
+	setvar $player~current_prompt "Planet"
+end
+if ($player~current_prompt = "Planet")
+	send "q"
+	swaiton "Command [TL="
+	setvar $player~current_prompt "Command"
+end
 #setvar $gameprefs~abortdisplayall[$gameprefs~bank] "SPACE"
 #gosub :gameprefs~setgameprefs
 gosub :sector~clearvoidadjacent
 
 logging on
 
+if ($upgrade~reclaim_failed = true)
+	setvar $switchboard~message "Could not reclaim upgrade colonists from planet #"&$planetupgrade~planetid&" to carrier #"&$upgrade~reclaim_planet&".*"
+	gosub :switchboard~switchboard
+end
 if ($planetupgrade~failed = 0)
 	setvar $switchboard~message "Successfully upgraded all planets in sector " $sector ".*"
 	gosub :switchboard~switchboard
@@ -127,10 +159,26 @@ end
 halt
 
 :checkplanet
+if ($upgrade~reclaim_planet > 0)
+	if ($planetloop~id = $upgrade~reclaim_planet)
+		return
+	end
+	setarray $upgrade~loan 3 3
+	setarray $upgrade~loan_baseline 3
+	setvar $upgrade~loan_baseline_known false
+	setvar $upgrade~loan_amount 0
+end
 setvar $planetupgrade~planetid $planetloop~id
 setvar $planetupgrade~sector $sector
 setvar $planetupgrade~seek $seek
 gosub :planetupgrade
+if ($upgrade~loan_amount > 0)
+	gosub :upgrade_reclaim_colonists
+	if ($upgrade~reclaim_failed = true)
+		setvar $planetupgrade~failed 1
+		setvar $planetloop~found 1
+	end
+end
 return
 
 :planetloop
@@ -173,6 +221,7 @@ return
 :planetloop_multipleplanets
 killtrigger singleplanet
 killtrigger noplanet
+setvar $upgrade~registry_menu true
 setvar $planetloop~lastid 0
 
 :planetloop_nextplanet
@@ -220,6 +269,7 @@ return
 :planetloop_singleplanet
 killtrigger multipleplanets
 killtrigger noplanet
+setvar $upgrade~registry_menu false
 gosub :planetloop_sub_check
 if ($planetloop~found = 0)
 	send "q"
@@ -283,10 +333,56 @@ return
 :planetupgrade
 setvar $planet~noheader 1
 gosub :planet~planetinfo
+if ($upgrade~reclaim_planet > 0) and ($upgrade~loan_baseline_known <> true)
+	setvar $upgrade~loan_baseline[1] $planet~colo[1]
+	setvar $upgrade~loan_baseline[2] $planet~colo[2]
+	setvar $upgrade~loan_baseline[3] $planet~colo[3]
+	setvar $upgrade~loan_baseline_known true
+end
 setvar $upgrade~cacheplanetid $planetupgrade~planetid
 setvar $upgrade~cachesectorid $planetupgrade~sector
 gosub :upgrade_cacheplanet
 setvar $planetupgrade~level $planet~citadel
+# Use the existing planet settings and display; no extra scans during transfers.
+setarray $upgrade~colonistroom 3
+setvar $upgrade~colonistcapacityknown false
+setvar $upgrade~planetclass $planet~code&", "&$planet~planet_class_name
+setvar $upgrade~classindex 0
+while ($upgrade~classindex < $upgrade~planettypes)
+	add $upgrade~classindex 1
+	getwordpos $upgrade~planettypes[$upgrade~classindex] $upgrade~classpos $upgrade~planetclass
+	if ($upgrade~classpos > 0)
+		cuttext $upgrade~planettypes[$upgrade~classindex] $upgrade~classmatch $upgrade~classpos 999
+		if ($upgrade~classmatch = $upgrade~planetclass)
+			getword $upgrade~planettypes[$upgrade~classindex] $upgrade~colonistroom[1] 1
+			getword $upgrade~planettypes[$upgrade~classindex] $upgrade~colonistroom[2] 3
+			getword $upgrade~planettypes[$upgrade~classindex] $upgrade~colonistroom[3] 5
+			setvar $upgrade~colonistcapacityknown true
+			setvar $upgrade~totalcolonistcapacity 0
+			setvar $upgrade~category 0
+			while ($upgrade~category < 3)
+				add $upgrade~category 1
+				isnumber $upgrade~capacitynumber $upgrade~colonistroom[$upgrade~category]
+				if ($upgrade~capacitynumber <> true)
+					setvar $upgrade~colonistcapacityknown false
+					setvar $upgrade~colonistroom[$upgrade~category] 0
+				elseif ($upgrade~colonistroom[$upgrade~category] < 0)
+					setvar $upgrade~colonistcapacityknown false
+					setvar $upgrade~colonistroom[$upgrade~category] 0
+				end
+				add $upgrade~totalcolonistcapacity $upgrade~colonistroom[$upgrade~category]
+				subtract $upgrade~colonistroom[$upgrade~category] $planet~colo[$upgrade~category]
+				if ($upgrade~colonistroom[$upgrade~category] < 0)
+					setvar $upgrade~colonistroom[$upgrade~category] 0
+				end
+			end
+			if ($upgrade~totalcolonistcapacity <= 0)
+				setvar $upgrade~colonistcapacityknown false
+			end
+			setvar $upgrade~classindex $upgrade~planettypes
+		end
+	end
+end
 
 setvar $best 0
 setvar $bestscore 500000
@@ -491,6 +587,13 @@ if ($planetupgrade~colosneeded > 0)
 	setvar $gather~seek $planetupgrade~seek
 	gosub :gather
 
+	if ($gather~destinationfull)
+		setvar $planetupgrade~failed 1
+		setvar $switchboard~message "Planet "&$planetupgrade~planetid&" has insufficient colonist room across all three categories; skipping.*"
+		gosub :switchboard~switchboard
+		return
+	end
+
 	if ($gather~failed)
 		setvar $planetupgrade~failed 1
 		setvar $planetloop~found 1
@@ -524,6 +627,7 @@ return
 :gather
 setvar $gather~gathered 0
 setvar $gather~failed 0
+setvar $gather~destinationfull false
 
 gosub :player~quikstats
 if (($player~empty_holds <= 0) and (($player~ore_holds + ($player~organic_holds + $player~equipment_holds)) > 0))
@@ -562,7 +666,12 @@ else
 	setvar $gather~get $gather~holds
 end
 
-if ($gather~seek)
+if ($gather~product = "C") and ($upgrade~reclaim_planet > 0)
+	gosub :upgrade_find_loan_colonists
+	if ($gather~failed)
+		return
+	end
+elseif ($gather~seek)
 	setvar $move~checksub ":GATHER_CHECKSECTOR"
 	send "d"
 	gosub :move~move
@@ -613,6 +722,18 @@ setvar $quantity ($gather~quantity - $gather~gathered)
 setvar $safe 0
 gosub :moveproduct
 gosub :upgrade_applycachedmove
+if ($product = "C") and ($upgrade~reclaim_planet > 0) and ($source = $upgrade~reclaim_planet)
+	setvar $upgrade~loan_category 0
+	while ($upgrade~loan_category < 3)
+		add $upgrade~loan_category 1
+		add $upgrade~loan[$upgrade~loan_category][$sourcecategory] $upgrade~colonistsdelivered[$upgrade~loan_category]
+	end
+	add $upgrade~loan_amount $moved
+end
+
+if ($gather~destinationfull)
+	return
+end
 
 add $gather~gathered $moved
 
@@ -626,6 +747,123 @@ if ($gather~stayonplanet = 0)
 	send "q"
 	swaiton "Command [TL="
 end
+return
+
+:upgrade_find_loan_colonists
+setvar $upgrade~loan_land $upgrade~reclaim_planet
+gosub :upgrade_land_for_loan
+if ($planet~successfulplanet <> true)
+	setvar $gather~failed 1
+	return
+end
+gosub :planet~getplanetinfo
+setvar $upgrade~cacheplanetid $upgrade~reclaim_planet
+setvar $upgrade~cachesectorid $gather~sector
+gosub :upgrade_cacheplanet
+setvar $findproduct~category 1
+while ($findproduct~category < 3) and ($planet~colo[$findproduct~category] <= 0)
+	add $findproduct~category 1
+end
+if ($planet~colo[$findproduct~category] <= 0)
+	send "q"
+	swaiton "Command [TL="
+	setvar $gather~failed 1
+	return
+end
+setvar $gather~found $upgrade~reclaim_planet
+setvar $gather~sourcesector $gather~sector
+return
+
+:upgrade_reclaim_colonists
+gosub :player~quikstats
+if ($player~current_sector <> $planetupgrade~sector) or ($player~empty_holds <> $player~total_holds)
+	goto :upgrade_reclaim_failed
+end
+if ($player~current_prompt = "Citadel")
+	send "q"
+	swaiton "Planet command (?=help)"
+elseif ($player~current_prompt = "Command")
+	setvar $upgrade~loan_land $planetupgrade~planetid
+	gosub :upgrade_land_for_loan
+	if ($planet~successfulplanet <> true)
+		goto :upgrade_reclaim_failed
+	end
+elseif ($player~current_prompt <> "Planet")
+	goto :upgrade_reclaim_failed
+end
+gosub :planet~getplanetinfo
+if ($planet~planet <> $planetupgrade~planetid)
+	goto :upgrade_reclaim_failed
+end
+setvar $upgrade~cacheplanetid $planetupgrade~planetid
+setvar $upgrade~cachesectorid $planetupgrade~sector
+gosub :upgrade_cacheplanet
+
+# Never take a category below the population observed before this upgrade.
+setvar $upgrade~return_category 0
+while ($upgrade~return_category < 3)
+	add $upgrade~return_category 1
+	setvar $upgrade~lent ($upgrade~loan[$upgrade~return_category][1] + ($upgrade~loan[$upgrade~return_category][2] + $upgrade~loan[$upgrade~return_category][3]))
+	if ($upgrade~lent > 0) and (($planet~colo[$upgrade~return_category] - $upgrade~loan_baseline[$upgrade~return_category]) < $upgrade~lent)
+		goto :upgrade_reclaim_failed
+	end
+end
+setvar $upgrade~return_category 0
+setvar $upgrade~return_at_target true
+while ($upgrade~return_category < 3)
+	add $upgrade~return_category 1
+	setvar $upgrade~return_to 0
+	while ($upgrade~return_to < 3)
+		add $upgrade~return_to 1
+		setvar $upgrade~return_qty $upgrade~loan[$upgrade~return_category][$upgrade~return_to]
+		if ($upgrade~return_qty > 0)
+			if ($upgrade~return_at_target <> true)
+				setvar $upgrade~loan_land $planetupgrade~planetid
+				gosub :upgrade_land_for_loan
+				if ($planet~successfulplanet <> true)
+					goto :upgrade_reclaim_failed
+				end
+			end
+			setvar $source $planetupgrade~planetid
+			setvar $dest $upgrade~reclaim_planet
+			setvar $sourcesector $planetupgrade~sector
+			setvar $destsector $planetupgrade~sector
+			setvar $product "C"
+			setvar $quantity $upgrade~return_qty
+			setvar $sourcecategory $upgrade~return_category
+			setvar $destcategory $upgrade~return_to
+			setvar $upgrade~colonistcapacityknown false
+			setvar $safe 0
+			gosub :moveproduct
+			gosub :upgrade_applycachedmove
+			if ($moved <> $upgrade~return_qty)
+				goto :upgrade_reclaim_failed
+			end
+			send "q"
+			swaiton "Command [TL="
+			setvar $upgrade~return_at_target false
+		end
+	end
+end
+setvar $upgrade~loan_land $planetupgrade~planetid
+gosub :upgrade_land_for_loan
+if ($planet~successfulplanet <> true)
+	goto :upgrade_reclaim_failed
+end
+return
+
+:upgrade_reclaim_failed
+setvar $upgrade~reclaim_failed true
+return
+
+:upgrade_land_for_loan
+setvar $planet~planet $upgrade~loan_land
+setvar $planet~nocit true
+setvar $planet~notakefigs true
+setvar $planet~fastlanding true
+setvar $planet~land_and_lift false
+gosub :planet~landingsub
+setvar $planet~fastlanding false
 return
 
 :gather_checksector
@@ -802,7 +1040,11 @@ if ($dest <> "P")
 		setvar $upgrade~cachesector[$upgrade~cacheindex] $destsector
 	end
 	if ($product = "C")
-		add $upgrade~cachecolo[$upgrade~cacheindex][$destcategory] $moved
+		setvar $upgrade~j 0
+		while ($upgrade~j < 3)
+			add $upgrade~j 1
+			add $upgrade~cachecolo[$upgrade~cacheindex][$upgrade~j] $upgrade~colonistsdelivered[$upgrade~j]
+		end
 	else
 		add $upgrade~cacheamount[$upgrade~cacheindex][$product] $moved
 	end
@@ -871,6 +1113,23 @@ if ($player~planet_scanner = "Yes")
 else
 	setvar $pscan 0
 end
+# Trust the live landing menu for the upgrade sector, not its cached planet count.
+setvar $upgrade~source_registry (sector.planetcount[$sourcesector] > 1)
+setvar $upgrade~dest_registry (sector.planetcount[$destsector] > 1)
+if ($sourcesector = $planetupgrade~sector)
+	setvar $upgrade~source_registry $upgrade~registry_menu
+end
+if ($destsector = $planetupgrade~sector)
+	setvar $upgrade~dest_registry $upgrade~registry_menu
+end
+setvar $upgrade~source_land "l "
+setvar $upgrade~dest_land "l "
+if ($pscan or $upgrade~source_registry)
+	setvar $upgrade~source_land "l "&$source&"*"
+end
+if ($pscan or $upgrade~dest_registry)
+	setvar $upgrade~dest_land "l "&$dest&"*"
+end
 setvar $credits $player~credits
 setvar $moved 0
 setvar $restore_haggle 0
@@ -898,9 +1157,10 @@ if ($sourcesector <> $destsector)
 end
 
 if ($product = "C")
+	setarray $upgrade~colonistsdelivered 3
 	setvar $pickuptext "snt"&$sourcecategory
 	setvar $dropofftext "snl"&$destcategory
-	setvar $waittext "Which production group are you changing?"
+	setvar $waittext "The Colonists disembark to begin their new life."
 elseif ($product = 4)
 	setvar $pickuptext "mnt"
 	setvar $dropofftext "mnl"
@@ -967,6 +1227,26 @@ else
 	end
 end
 
+if ($product = "C") and ($upgrade~colonistcapacityknown = true)
+	setvar $upgrade~roomtotal ($upgrade~colonistroom[1] + $upgrade~colonistroom[2] + $upgrade~colonistroom[3])
+	if ($quantity > $upgrade~roomtotal)
+		setvar $quantity $upgrade~roomtotal
+		setvar $gather~destinationfull true
+	end
+	if ($quantity <= 0)
+		send "q"
+		if ($sourcesector <> $destsector)
+			setvar $warpdest $destsector
+			gosub :warpto
+		end
+	gosub :sub_landdest
+		waiton "Planet #"&$dest&" in sector "
+		swaiton "Planet command (?=help)"
+		gosub :restorehaggle
+		return
+	end
+end
+
 if ($safe)
 	setvar $firstrun 1
 	setvar $finished 0
@@ -982,6 +1262,18 @@ if ($safe)
 		setvar $pickup $quantity
 	else
 		setvar $pickup $product_holds
+	end
+	if ($product = "C") and ($upgrade~colonistcapacityknown = true)
+		while ($upgrade~colonistroom[$destcategory] = 0)
+			add $destcategory 1
+			if ($destcategory > 3)
+				setvar $destcategory 1
+			end
+		end
+		if ($pickup > $upgrade~colonistroom[$destcategory])
+			setvar $pickup $upgrade~colonistroom[$destcategory]
+		end
+		setvar $dropofftext "snl"&$destcategory
 	end
 
 	if ($source = "P")
@@ -1094,17 +1386,18 @@ if ($safe)
 		gosub :sub_landdest
 		waiton "<Preparing ship to land"
 	else
-		if ($pscan or (sector.planetcount[$destsector] > 1))
-			send "l " $dest "*" $dropofftext "*"
-		else
-			send "l " $dropofftext "*"
-		end
+		send $upgrade~dest_land $dropofftext "*"
 		waiton $waittext
 	end
 
 	swaiton "Planet command (?=help)"
 	subtract $quantity $pickup
 	add $moved $pickup
+	if ($product = "C")
+		add $upgrade~colonistsdelivered[$destcategory] $pickup
+		subtract $upgrade~colonistroom[$destcategory] $pickup
+		setvar $gather~destcategory $destcategory
+	end
 
 	if (($quantity <= 0) or $finished)
 		gosub :restorehaggle
@@ -1147,9 +1440,14 @@ else
 	gosub :gameprefs~setgameprefs
 
 	setvar $clock 3
+	setvar $upgrade~pendingunloads 0
 
 	:cycle
 	setvar $send ""
+	setvar $upgrade~loadsize $product_holds
+	if ($cycles = 1) and ($remainder > 0)
+		setvar $upgrade~loadsize $remainder
+	end
 
 	if ($source = "P")
 		setvar $send "pt"
@@ -1173,12 +1471,8 @@ else
 		if (($product = 1) and (port.buyorg[$sourcesector] = 0))
 			setvar $send $send&"0*"
 		end
-		else
-			if ($pscan or (sector.planetcount[$sourcesector] > 1))
-				setvar $send $send&"l "&$source&"*"
-			else
-				setvar $send $send&"l "
-			end
+	else
+		setvar $send $send&$upgrade~source_land
 
 		if (($cycles = 1) and ($remainder > 0))
 			setvar $send $send&$pickuptext&$remainder&"*q"
@@ -1187,27 +1481,54 @@ else
 		end
 	end
 
-	setvar $send $send&"l "&$dest&"*"&$dropofftext&"*q"
+	if ($product = "C") and ($upgrade~colonistcapacityknown = true)
+		# Split unloads inside the same burst; keep the same number of ship trips.
+		setvar $send $send&$upgrade~dest_land
+		setvar $upgrade~unloadleft $upgrade~loadsize
+		while ($upgrade~unloadleft > 0)
+			while ($upgrade~colonistroom[$destcategory] = 0)
+				add $destcategory 1
+				if ($destcategory > 3)
+					setvar $destcategory 1
+				end
+			end
+			setvar $upgrade~unload $upgrade~unloadleft
+			if ($upgrade~unload > $upgrade~colonistroom[$destcategory])
+				setvar $upgrade~unload $upgrade~colonistroom[$destcategory]
+			end
+			setvar $send $send&"snl"&$destcategory&$upgrade~unload&"*"
+			subtract $upgrade~colonistroom[$destcategory] $upgrade~unload
+			subtract $upgrade~unloadleft $upgrade~unload
+			add $upgrade~colonistsdelivered[$destcategory] $upgrade~unload
+			add $upgrade~pendingunloads 1
+		end
+		setvar $send $send&"q"
+		setvar $gather~destcategory $destcategory
+	else
+		# Missing settings retain the original batched unload behavior.
+		setvar $send $send&$upgrade~dest_land&$dropofftext&"*q"
+		add $upgrade~pendingunloads 1
+		if ($product = "C")
+			add $upgrade~colonistsdelivered[$destcategory] $upgrade~loadsize
+		end
+	end
 
 	send $send
 	subtract $cycles 1
 
-	if (($cycles = 1) and ($remainder > 0))
-		add $moved $remainder
-	else
-		add $moved $product_holds
-	end
+	add $moved $upgrade~loadsize
 
 	if ($cycles <= 0)
-		while ($clock < 4)
+		while ($upgrade~pendingunloads > 0)
 			waiton $waittext
-			add $clock 1
+			subtract $upgrade~pendingunloads 1
 		end
 
 		setvar $gameprefs~bank "MOVEPRODUCT"
 		gosub :gameprefs~setgameprefs
 
-		send "l " $dest "*"
+		gosub :sub_landdest
+		waiton "Planet #"&$dest&" in sector "
 		swaiton "Planet command (?=help)"
 		gosub :restorehaggle
 		return
@@ -1232,6 +1553,7 @@ else
 			end
 		end
 		waiton $waittext
+		subtract $upgrade~pendingunloads 1
 	end
 
 	goto :cycle
@@ -1336,19 +1658,11 @@ end
 return
 
 :sub_landdest
-if ($pscan or (sector.planetcount[$destsector] > 1))
-	send "l " $dest "*"
-else
-	send "l "
-end
+send $upgrade~dest_land
 return
 
 :sub_landsource
-if ($pscan or (sector.planetcount[$sourcesector] > 1))
-	send "l " $source "*"
-else
-	send "l"
-end
+send $upgrade~source_land
 return
 
 # includes:

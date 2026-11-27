@@ -23,6 +23,7 @@ loadvar $colonist_regen
 loadvar $steal_factor
 loadvar $clear_bust_days
 loadvar $game~steal_factor
+loadvar $game~actual_rob_factor
 loadvar $game~clear_bust_days
 loadvar $production_rate
 loadvar $production_regen
@@ -66,7 +67,9 @@ setvar $help~help[6] $help~tab&"   [minimum rob amount]  Amount that must be on 
 setvar $help~help[7] $help~tab&"   {upgraded}            Only visit upgraded ports."
 setvar $help~help[8] $help~tab&"   {skipcim}             Skip CIM port report before running."
 setvar $help~help[9] $help~tab&"   {skipxxb}             Skip EQU buyers."
-setvar $help~help[10] $help~tab&"   {clear_empty}         Delete the empty port file."
+setvar $help~help[10] $help~tab&"   {twarp}               Use twarp to move."
+setvar $help~help[11] $help~tab&"   {bwarp}               Use bwarp to move."
+setvar $help~help[12] $help~tab&"   {clear_empty}         Delete the empty port file."
 gosub :help~helpfile
 
 :merchant
@@ -112,6 +115,32 @@ else
 	setvar $skipxxb false
 end
 
+getwordpos $bot~user_command_line $pos "bwarp"
+if ($pos > 0)
+	setvar $bwarp true
+else
+	setvar $bwarp false
+end
+
+getwordpos $bot~user_command_line $pos "twarp"
+if ($pos > 0)
+	setvar $twarp true
+else
+	setvar $twarp false
+end
+
+if ($twarp = true) and ($bwarp = true)
+	setvar $switchboard~message "Cannot use both twarp and bwarp simultaneously.*"
+	gosub :switchboard~switchboard
+	halt
+end
+
+if ($twarp = true) or ($bwarp = true)
+	setvar $pwarp false
+else
+	setvar $pwarp true
+end
+
 :merchant
 killalltriggers
 setarray $checkedports sectors
@@ -121,11 +150,13 @@ send "q"
 swaiton "Planet command (?"
 gosub :getplanetinfo
 send "c"
-if ($citadel < 4)
-	setvar $switchboard~message "You must run World Rob from at least a level 4 planet.*"
+
+if ($citadel < 4) and ($pwarp = true)
+	setvar $switchboard~message "Use bwarp or twarp if running from a planet that cannot pwarp.*"
 	gosub :switchboard~switchboard
 	halt
 end
+
 gosub :player~quikstats
 setvar $sectorcount 10
 setvar $totalholds 0
@@ -182,24 +213,74 @@ while (1 < $infinity)
 		if ($foundport <> true)
 			goto :nextsec
 		end
-		setvar $planet~warpto $nearfig
-		gosub :planet~pwarp
-		if ($planet~pwarpsuccess <> TRUE)
-			setvar $switchboard~message $planet~msg&"*"
-			gosub :switchboard~switchboard
-			goto :nextsec
-		end
 		getsectorparameter $nearfig "FIGSEC" $isfigged
 		if ($isfigged <> true)
 			goto :nextsec
 		end
+		setvar $player~warpto $nearfig
+		gosub :movein
+		if ($movesuccess = false)
+			goto :nextsec
+		end
 		gosub :rob
+		if ($pwarp = false)
+			setvar $player~warpto $startingsector
+			gosub :move~twarp
+			if ($player~twarpsuccess = false)
+				setvar $switchboard~message $player~msg&"*"
+				gosub :switchboard~switchboard
+				halt
+			end
+			gosub :landingsub
+			if ($isbust = true)
+				setvar $lsd~lsd_command "0@0@0@0@0@N@0@0@0@N@0@0@N@M@0@0@0@0@0@0"
+				gosub :lsd~lsd
+				setvar $isbust false
+			end
+		end
 		gosub :player~quikstats
 	end
 end
 
+:movein
+setvar $movesuccess false
+send "qmnt*tnt1*c"
+waiton "Planet command"
+waiton "Citadel command"
+if ($pwarp = true)
+	setvar $planet~warpto $player~warpto
+	gosub :planet~pwarp
+	if ($planet~pwarpsuccess = true)
+		setvar $movesuccess true
+	else
+		setvar $switchboard~message $planet~msg&"*"
+		gosub :switchboard~switchboard
+	end
+	return
+end
+if ($twarp = true)
+	gosub :move~twarp
+	if ($player~twarpsuccess = true)
+		setvar $movesuccess true
+	else
+		setvar $switchboard~message $player~msg&"*"
+		gosub :switchboard~switchboard
+	end
+else
+	gosub :move~bwarp
+	if ($player~bwarpsuccess = true)
+		setvar $movesuccess true
+	else
+		setvar $switchboard~message $player~msg&"*"
+		gosub :switchboard~switchboard
+	end
+end
+return
+
 :doneworldrob
-send "p"&$startingsector&"*y"
+if ($pwarp = true)
+	send "p"&$startingsector&"*y"
+end
 setvar $switchboard~message "World Rob completed.*"
 gosub :switchboard~switchboard
 halt
@@ -313,6 +394,7 @@ return
 
 :rob
 killalltriggers
+setvar $isbust false
 gosub :player~quikstats
 setvar $startinglocation $player~current_prompt
 
@@ -328,7 +410,11 @@ elseif ($neg_ck <> "-")
 	gosub :switchboard~switchboard
 	halt
 end
-send "q q pr * r"
+if ($pwarp = true)
+	send "q q *"
+	waiton "Command [TL"
+end
+send "pr * r"
 settextlinetrigger valid :rob_continue "<R> Rob this Port"
 settextlinetrigger notvalid :rob_not_valid "<Q> Quit, nevermind"
 pause
@@ -341,7 +427,8 @@ pause
 
 :rob_fake
 killalltriggers
-if ($startinglocation = "Citadel")
+setvar $isbust true
+if ($pwarp = true)
 	gosub :landingsub
 end
 setsectorparameter $player~current_sector "BUSTED" true
@@ -352,7 +439,15 @@ return
 :rob_ok
 killalltriggers
 
-setvar $rob ($game~rob_factor * $player~experience)
+setprecision 8
+if ($game~actual_rob_factor > 0)
+	setvar $rob (($player~experience * 300) / $game~actual_rob_factor)
+else
+	setvar $rob ($game~rob_factor * $player~experience)
+end
+setprecision 0
+# Truncate the final credit amount and send it as an integer.
+multiply $rob 1
 getword currentline $port_cash 11
 striptext $port_cash ","
 setvar $original_port_cash $port_cash
@@ -381,7 +476,8 @@ pause
 
 :rob_bust
 killalltriggers
-if ($startinglocation = "Citadel")
+setvar $isbust true
+if ($pwarp = true)
 	gosub :landingsub
 end
 setsectorparameter $player~current_sector "BUSTED" true
@@ -391,7 +487,7 @@ return
 :rob_ready_to_mega
 killalltriggers
 send "0*  "
-if ($startinglocation = "Citadel")
+if ($pwarp = true)
 	gosub :landingsub
 end
 return
@@ -406,7 +502,7 @@ setvar $original_port_cash 0
 
 :rob_suc
 killalltriggers
-if ($startinglocation = "Citadel")
+if ($pwarp = true)
 	send "l " $planet "* c t t " $rob "* "
 end
 if ($rob > $original_port_cash)
@@ -515,1173 +611,6 @@ setvar $citadel $planet~citadel
 setvar $citadelcredits $planet~citadel_credits
 setvar $acannon $planet~atmosphere_cannon
 setvar $scannon $planet~sector_cannon
-return
-
-:planetneg
-setvar $output_file ""
-setvar $selldelay 0
-setvar $oremcic "-90"
-setvar $orgmcic "-75"
-setvar $equmcic "-65"
-setvar $version "3.0.0"
-
-:verifyprompt
-if (($startinglocation <> "Citadel") and ($startinglocation <> "Planet "))
-	setvar $exit_message "Must start at Citadel or Planet Prompt for Planet Nego"
-	goto :exitneg
-end
-
-setvar $_ck_ptradesetting $game~ptradesetting
-
-if ($startinglocation = "Citadel")
-	send "Q"
-elseif ($startinglocation = "Planet ")
-	setvar $startinglocation "Planet"
-end
-gosub :getplanetinfo
-send "Q"
-gosub :getinfo
-send "*"
-
-	gosub :player~msgs_off
-	send "CR"&$player~current_sector&"*Q"
-
-settextlinetrigger foundport :foundport "Items     Status  Trading % of max OnBoard"
-settextlinetrigger noport :noport "I have no information about a port in that sector."
-settextlinetrigger noport2 :noport "You have never visted sector"
-settextlinetrigger noport3 :noport "credits / next hold"
-pause
-
-:noport
-killalltriggers
-gosub :negotiateland
-setvar $exit_message "No port to sell to"
-goto :exitneg
-
-:foundport
-killalltriggers
-settextlinetrigger portinfo1 :portinfo1 "Fuel Ore "
-settextlinetrigger portinfo2 :portinfo2 "Organics"
-settextlinetrigger portinfo3 :portinfo3 "Equipment"
-setslinetrigger gotcr :gotcr "Computer command [TL="
-pause
-
-:portinfo1
-killalltriggers
-getword currentline $player~current_sector.orebuying 3
-getword currentline $player~current_sector.oretrading 4
-getword currentline $player~current_sector.orepercent 5
-striptext $player~current_sector.orepercent "%"
-goto :foundport
-
-:portinfo2
-killalltriggers
-getword currentline $player~current_sector.orgbuying 2
-getword currentline $player~current_sector.orgtrading 3
-getword currentline $player~current_sector.orgpercent 4
-striptext $player~current_sector.orgpercent "%"
-goto :foundport
-
-:portinfo3
-killalltriggers
-getword currentline $player~current_sector.equbuying 2
-getword currentline $player~current_sector.equtrading 3
-getword currentline $player~current_sector.equpercent 4
-striptext $player~current_sector.equpercent "%"
-goto :foundport
-
-	:gotcr
-	gosub :player~msgs_on
-	setdelaytrigger justasec :justasec 500
-	pause
-
-:justasec
-:initinfo
-if ($player~turns <= 0)
-	gosub :negotiateland
-	setvar $exit_message "I have no turns to negotiate this planet"
-	goto :exitneg
-end
-if ($player~credits > 900000000)
-	gosub :negotiateland
-	setvar $exit_message "I have too much cash on hand"
-	goto :exitneg
-end
-
-setvar $fueltosell $planetfuel
-if ($fueltosell > $planetfuel)
-	setvar $fueltosell $planetfuel
-end
-
-if ($_ck_pnego_fueltosell = "-1")
-	setvar $fueltosell 0
-end
-
-setvar $orgtosell $planetorg
-if ($orgtosell > $planetorg)
-	setvar $orgtosell $planetorg
-end
-
-if ($_ck_pnego_orgtosell = "-1")
-	setvar $orgtosell 0
-end
-
-setvar $equiptosell $planetequip
-if ($equiptosell > $planetequip)
-	setvar $equiptosell $planetequip
-end
-
-if ($_ck_pnego_equiptosell = "-1")
-	setvar $equiptosell 0
-end
-
-killalltriggers
-
-if (($player~current_sector.orebuying <> "Buying") or ($player~current_sector.orepercent < 15))
-	setvar $fueltosell 0
-end
-if (($player~current_sector.orgbuying <> "Buying") or ($player~current_sector.orgpercent < 15))
-	setvar $orgtosell 0
-end
-if (($player~current_sector.equbuying <> "Buying") or ($player~current_sector.equpercent < 15))
-	setvar $equiptosell 0
-end
-
-:selloff
-if (($fueltosell <> 0) or ($orgtosell <> 0) or ($equiptosell <> 0))
-	setvar $ore_sell_failures 0
-	setvar $org_sell_failures 0
-	setvar $equ_sell_failures 0
-	setvar $oreselloutput ""
-	setvar $orgselloutput ""
-	setvar $equselloutput ""
-	setvar $oreprofit 0
-	setvar $orgprofit 0
-	setvar $equprofit 0
-
-		gosub :player~msgs_off
-		gosub :sell
-		gosub :player~msgs_on
-		gosub :negotiateland
-	if ($startinglocation = "Citadel")
-
-		if ($oreprofit <> 0)
-			send "TT"&$oreprofit&"*"
-			subtract $player~credits $oreprofit
-		end
-		if ($orgprofit <> 0)
-			send "TT"&$orgprofit&"*"
-			subtract $player~credits $orgprofit
-		end
-		if ($equprofit <> 0)
-			send "TT"&$equprofit&"*"
-			subtract $player~credits $equprofit
-		end
-	end
-
-		setvar $generaloutput "*Sector "&$player~current_sector&"*"
-	if ($output_file <> "")
-		write $output_file $generaloutput
-	end
-
-	if ($oreselloutput <> "")
-		send $oreselloutput
-		if ($output_file <> "")
-			write $output_file $oreselloutput
-		end
-	end
-	if ($orgselloutput <> "")
-		send $orgselloutput
-		if ($output_file <> "")
-			write $output_file $orgselloutput
-		end
-	end
-	if ($equselloutput <> "")
-		send $equselloutput
-		if ($output_file <> "")
-			write $output_file $equselloutput
-		end
-	end
-	setvar $exit_message "Done with port"
-	goto :exitneg
-else
-	gosub :negotiateland
-	setvar $exit_message "Nothing to sell"
-	goto :exitneg
-end
-
-:sell
-:resell
-if ($player~turns <= 0)
-	send "'I'm out of turns*"
-	return
-end
-setvar $thisorefailed 0
-setvar $thisorgfailed 0
-setvar $thisequfailed 0
-send "PN"&$planet&"*"
-subtract $player~turns 1
-
-:getpercts
-gosub :planethaggle~getpercts
-
-:sellproduct
-setstrigger sellfuel :sellfuel "How many units of Fuel Ore"
-setstrigger sellorg :sellorg "How many units of Organics"
-setstrigger sellequ :sellequ "How many units of Equipment"
-setstrigger donewithport :donewithport "Command [TL="
-pause
-
-:sellfuel
-killalltriggers
-if (($player~current_sector.orepercent >= 15) and ($fueltosell > 0))
-	if ($fueltosell > $player~current_sector.oretrading)
-		setvar $fueltosell $player~current_sector.oretrading
-	end
-	setvar $prodtosell "ore"
-	setvar $portbuying $fueltosell
-	gosub :sellhaggle
-	if ($currenthaggle = "succeeded")
-		setvar $orehaggle "succeeded"
-		setvar $fueltosell 0
-		subtract $oremcic 1
-	else
-		setvar $orehaggle "failed"
-	end
-else
-	send "0*"
-end
-goto :sellproduct
-
-:sellorg
-killalltriggers
-if (($player~current_sector.orgpercent >= 15) and ($orgtosell > 0))
-	if ($orgtosell > $player~current_sector.orgtrading)
-		setvar $orgtosell $player~current_sector.orgtrading
-	end
-	setvar $prodtosell "org"
-	setvar $portbuying $orgtosell
-	gosub :sellhaggle
-	if ($currenthaggle = "succeeded")
-		setvar $orghaggle "succeeded"
-		setvar $orgtosell 0
-		subtract $orgmcic 1
-	else
-		setvar $orghaggle "failed"
-	end
-else
-	send "0*"
-end
-goto :sellproduct
-
-:sellequ
-killalltriggers
-if (($player~current_sector.equpercent >= 15) and ($equiptosell > 0))
-	if ($equiptosell > $player~current_sector.equtrading)
-		setvar $equiptosell $player~current_sector.equtrading
-	end
-	setvar $prodtosell "equ"
-	setvar $portbuying $equiptosell
-	gosub :sellhaggle
-	if ($currenthaggle = "succeeded")
-		setvar $equhaggle "succeeded"
-		setvar $equiptosell 0
-		subtract $equmcic 1
-	else
-		setvar $equhaggle "failed"
-	end
-else
-	send "0*"
-end
-goto :sellproduct
-
-:donewithport
-killalltriggers
-if (($ore_sell_failures > 4) or ($org_sell_failures > 4) or ($equ_sell_failures > 4))
-	setvar $selloutput $selloutput&"Multiple Haggle Failures - Please cut and paste this haggling session and email to Cherokee*"
-	return
-elseif (($fueltosell = 0) and (($orgtosell = 0) and ($equiptosell = 0)))
-	return
-else
-	goto :resell
-end
-
-:sellhaggle
-settextlinetrigger sellfirstoffer :sellfirstoffer "We'll buy them for"
-send $portbuying&"*"
-pause
-
-:sellfirstoffer
-killalltriggers
-getword currentline $offer 5
-striptext $offer ","
-
-gosub :swathoff
-if ($swathoff = false)
-	gosub :negotiateland
-	setvar $exit_message $swathoffmessage
-	goto :exitneg
-end
-
-setvar $perunitinitoffer $offer
-
-multiply $perunitinitoffer 100
-divide $perunitinitoffer $_ck_ptradesetting
-
-multiply $perunitinitoffer 100
-
-divide $perunitinitoffer $portbuying
-
-setvar $portmaxinit $perunitinitoffer
-
-divide $perunitinitoffer 10
-
-if ($prodtosell = "ore")
-
-	setvar $basevalue 256055800
-	setvar $basepercent 11725
-	setvar $basepercentinverse 88275
-	setvar $percentfrombase $player~current_sector.orepercent
-elseif ($prodtosell = "org")
-
-	setvar $basevalue 506276400
-	setvar $basepercent 11287
-	setvar $basepercentinverse 88713
-	setvar $percentfrombase $player~current_sector.orgpercent
-elseif ($prodtosell = "equ")
-
-	setvar $basevalue 906281000
-	setvar $basepercent 10989
-	setvar $basepercentinverse 89010
-	setvar $percentfrombase $player~current_sector.equpercent
-
-end
-if ($percentfrombase = 100)
-	echo "* 100% port*"
-
-	divide $portmaxinit 10
-
-elseif ($percentfrombase >= 15)
-
-	multiply $portmaxinit 100000
-
-	subtract $portmaxinit $basevalue
-
-	multiply $percentfrombase 1000
-
-	subtract $percentfrombase $basepercent
-
-	divide $portmaxinit $percentfrombase
-
-	multiply $portmaxinit $basepercentinverse
-
-	add $portmaxinit $basevalue
-
-	divide $portmaxinit 1000000
-
-elseif ($prodtosell = "ore")
-	setvar $portmaxinit 340
-
-elseif ($prodtosell = "org")
-	setvar $portmaxinit 635
-
-elseif ($prodtosell = "equ")
-	setvar $portmaxinit 1063
-
-end
-if ($prodtosell = "ore")
-	if ($portmaxinit >= 436)
-		setvar $mcic "-90"
-		setvar $multiple 1494
-
-	elseif ($portmaxinit >= 434)
-		setvar $mcic "-89"
-		setvar $multiple 1488
-
-	elseif ($portmaxinit >= 433)
-		setvar $mcic "-88"
-		setvar $multiple 1482
-
-	elseif ($portmaxinit >= 431)
-		setvar $mcic "-87"
-		setvar $multiple 1476
-
-	elseif ($portmaxinit >= 429)
-		setvar $mcic "-86"
-		setvar $multiple 1470
-
-	elseif ($portmaxinit >= 427)
-		setvar $mcic "-85"
-		setvar $multiple 1464
-
-	elseif ($portmaxinit >= 425)
-		setvar $mcic "-84"
-		setvar $multiple 1458
-
-	elseif ($portmaxinit >= 424)
-		setvar $mcic "-83"
-		setvar $multiple 1452
-
-	elseif ($portmaxinit >= 422)
-		setvar $mcic "-82"
-		setvar $multiple 1446
-
-	elseif ($portmaxinit >= 420)
-		setvar $mcic "-81"
-		setvar $multiple 1440
-
-	elseif ($portmaxinit >= 418)
-		setvar $mcic "-80"
-		setvar $multiple 1434
-
-	elseif ($portmaxinit >= 416)
-		setvar $mcic "-79"
-		setvar $multiple 1429
-
-	elseif ($portmaxinit >= 414)
-		setvar $mcic "-78"
-		setvar $multiple 1423
-
-	elseif ($portmaxinit >= 412)
-		setvar $mcic "-77"
-		setvar $multiple 1417
-
-	elseif ($portmaxinit >= 411)
-		setvar $mcic "-76"
-		setvar $multiple 1411
-
-	elseif ($portmaxinit >= 409)
-		setvar $mcic "-75"
-		setvar $multiple 1405
-
-	elseif ($portmaxinit >= 407)
-		setvar $mcic "-74"
-		setvar $multiple 1399
-
-	elseif ($portmaxinit >= 405)
-		setvar $mcic "-73"
-		setvar $multiple 1393
-
-	elseif ($portmaxinit >= 403)
-		setvar $mcic "-72"
-		setvar $multiple 1387
-
-	elseif ($portmaxinit >= 401)
-		setvar $mcic "-71"
-		setvar $multiple 1381
-
-	elseif ($portmaxinit >= 399)
-		setvar $mcic "-70"
-		setvar $multiple 1375
-
-	elseif ($portmaxinit >= 397)
-		setvar $mcic "-69"
-		setvar $multiple 1369
-
-	elseif ($portmaxinit >= 396)
-		setvar $mcic "-68"
-		setvar $multiple 1363
-
-	elseif ($portmaxinit >= 394)
-		setvar $mcic "-67"
-		setvar $multiple 1357
-
-	elseif ($portmaxinit >= 392)
-		setvar $mcic "-66"
-		setvar $multiple 1351
-
-	elseif ($portmaxinit >= 390)
-		setvar $mcic "-65"
-		setvar $multiple 1345
-
-	elseif ($portmaxinit >= 388)
-		setvar $mcic "-64"
-		setvar $multiple 1342
-
-	elseif ($portmaxinit >= 386)
-		setvar $mcic "-63"
-		setvar $multiple 1336
-
-	elseif ($portmaxinit >= 384)
-		setvar $mcic "-62"
-		setvar $multiple 1330
-
-	elseif ($portmaxinit >= 382)
-		setvar $mcic "-61"
-		setvar $multiple 1324
-
-	elseif ($portmaxinit >= 380)
-		setvar $mcic "-60"
-		setvar $multiple 1318
-
-	elseif ($portmaxinit >= 378)
-		setvar $mcic "-59"
-		setvar $multiple 1312
-
-	elseif ($portmaxinit >= 376)
-		setvar $mcic "-58"
-		setvar $multiple 1306
-
-	elseif ($portmaxinit >= 374)
-		setvar $mcic "-57"
-		setvar $multiple 1300
-
-	elseif ($portmaxinit >= 372)
-		setvar $mcic "-56"
-		setvar $multiple 1294
-
-	elseif ($portmaxinit >= 370)
-		setvar $mcic "-55"
-		setvar $multiple 1291
-
-	elseif ($portmaxinit >= 368)
-		setvar $mcic "-54"
-		setvar $multiple 1285
-
-	elseif ($portmaxinit >= 366)
-		setvar $mcic "-53"
-		setvar $multiple 1279
-
-	elseif ($portmaxinit >= 364)
-		setvar $mcic "-52"
-		setvar $multiple 1273
-
-	elseif ($portmaxinit >= 362)
-		setvar $mcic "-51"
-		setvar $multiple 1267
-
-	elseif ($portmaxinit >= 360)
-		setvar $mcic "-50"
-		setvar $multiple 1261
-
-	elseif ($portmaxinit >= 358)
-		setvar $mcic "-49"
-		setvar $multiple 1255
-
-	elseif ($portmaxinit >= 356)
-		setvar $mcic "-48"
-		setvar $multiple 1249
-
-	elseif ($portmaxinit >= 354)
-		setvar $mcic "-46"
-		setvar $multiple 1246
-
-	elseif ($portmaxinit >= 352)
-		setvar $mcic "-46"
-		setvar $multiple 1240
-
-	elseif ($portmaxinit >= 350)
-		setvar $mcic "-45"
-		setvar $multiple 1234
-
-	elseif ($portmaxinit >= 348)
-		setvar $mcic "-44"
-		setvar $multiple 1228
-
-	elseif ($portmaxinit >= 346)
-		setvar $mcic "-43"
-		setvar $multiple 1222
-
-	elseif ($portmaxinit >= 344)
-		setvar $mcic "-42"
-		setvar $multiple 1219
-
-	elseif ($portmaxinit >= 342)
-		setvar $mcic "-41"
-		setvar $multiple 1209
-
-	elseif ($portmaxinit >= 340)
-		setvar $mcic "-40"
-		setvar $multiple 1208
-
-	else
-		setvar $mcic 0
-		setvar $multiple 1208
-
-	end
-elseif ($prodtosell = "org")
-	if ($portmaxinit >= 813)
-		setvar $mcic "-75"
-		setvar $multiple 1405
-
-	elseif ($portmaxinit >= 810)
-		setvar $mcic "-74"
-		setvar $multiple 1399
-
-	elseif ($portmaxinit >= 806)
-		setvar $mcic "-73"
-		setvar $multiple 1393
-
-	elseif ($portmaxinit >= 802)
-		setvar $mcic "-72"
-		setvar $multiple 1387
-
-	elseif ($portmaxinit >= 798)
-		setvar $mcic "-71"
-		setvar $multiple 1381
-
-	elseif ($portmaxinit >= 795)
-		setvar $mcic "-70"
-		setvar $multiple 1375
-
-	elseif ($portmaxinit >= 791)
-		setvar $mcic "-69"
-		setvar $multiple 1369
-
-	elseif ($portmaxinit >= 787)
-		setvar $mcic "-68"
-		setvar $multiple 1363
-
-	elseif ($portmaxinit >= 783)
-		setvar $mcic "-67"
-		setvar $multiple 1357
-
-	elseif ($portmaxinit >= 779)
-		setvar $mcic "-66"
-		setvar $multiple 1351
-
-	elseif ($portmaxinit >= 775)
-		setvar $mcic "-65"
-		setvar $multiple 1345
-
-	elseif ($portmaxinit >= 772)
-		setvar $mcic "-64"
-		setvar $multiple 1339
-
-	elseif ($portmaxinit >= 768)
-		setvar $mcic "-63"
-		setvar $multiple 1336
-
-	elseif ($portmaxinit >= 764)
-		setvar $mcic "-62"
-		setvar $multiple 1330
-
-	elseif ($portmaxinit >= 760)
-		setvar $mcic "-61"
-		setvar $multiple 1324
-
-	elseif ($portmaxinit >= 756)
-		setvar $mcic "-60"
-		setvar $multiple 1318
-
-	elseif ($portmaxinit >= 752)
-		setvar $mcic "-59"
-		setvar $multiple 1312
-
-	elseif ($portmaxinit >= 748)
-		setvar $mcic "-58"
-		setvar $multiple 1306
-
-	elseif ($portmaxinit >= 744)
-		setvar $mcic "-57"
-		setvar $multiple 1300
-
-	elseif ($portmaxinit >= 740)
-		setvar $mcic "-56"
-		setvar $multiple 1294
-
-	elseif ($portmaxinit >= 737)
-		setvar $mcic "-55"
-		setvar $multiple 1291
-
-	elseif ($portmaxinit >= 733)
-		setvar $mcic "-54"
-		setvar $multiple 1285
-
-	elseif ($portmaxinit >= 729)
-		setvar $mcic "-53"
-		setvar $multiple 1279
-
-	elseif ($portmaxinit >= 725)
-		setvar $mcic "-52"
-		setvar $multiple 1273
-
-	elseif ($portmaxinit >= 721)
-		setvar $mcic "-51"
-		setvar $multiple 1267
-
-	elseif ($portmaxinit >= 717)
-		setvar $mcic "-50"
-		setvar $multiple 1261
-
-	elseif ($portmaxinit >= 713)
-		setvar $mcic "-49"
-		setvar $multiple 1255
-
-	elseif ($portmaxinit >= 709)
-		setvar $mcic "-48"
-		setvar $multiple 1252
-
-	elseif ($portmaxinit >= 705)
-		setvar $mcic "-47"
-		setvar $multiple 1246
-
-	elseif ($portmaxinit >= 701)
-		setvar $mcic "-46"
-		setvar $multiple 1236
-
-	elseif ($portmaxinit >= 697)
-		setvar $mcic "-45"
-		setvar $multiple 1233
-
-	elseif ($portmaxinit >= 693)
-		setvar $mcic "-44"
-		setvar $multiple 1227
-
-	elseif ($portmaxinit >= 688)
-		setvar $mcic "-43"
-		setvar $multiple 1224
-
-	elseif ($portmaxinit >= 684)
-		setvar $mcic "-42"
-		setvar $multiple 1214
-
-	elseif ($portmaxinit >= 680)
-		setvar $mcic "-41"
-		setvar $multiple 1213
-
-	elseif ($portmaxinit >= 676)
-		setvar $mcic "-40"
-		setvar $multiple 1203
-
-	elseif ($portmaxinit >= 672)
-		setvar $mcic "-39"
-		setvar $multiple 1200
-
-	elseif ($portmaxinit >= 668)
-		setvar $mcic "-38"
-		setvar $multiple 1194
-
-	elseif ($portmaxinit >= 664)
-		setvar $mcic "-37"
-		setvar $multiple 1191
-
-	elseif ($portmaxinit >= 660)
-		setvar $mcic "-36"
-		setvar $multiple 1181
-
-	elseif ($portmaxinit >= 656)
-		setvar $mcic "-35"
-		setvar $multiple 1178
-
-	elseif ($portmaxinit >= 651)
-		setvar $mcic "-34"
-		setvar $multiple 1172
-
-	elseif ($portmaxinit >= 647)
-		setvar $mcic "-33"
-		setvar $multiple 1166
-
-	elseif ($portmaxinit >= 643)
-		setvar $mcic "-32"
-		setvar $multiple 1160
-
-	elseif ($portmaxinit >= 639)
-		setvar $mcic "-31"
-		setvar $multiple 1157
-
-	elseif ($portmaxinit >= 635)
-		setvar $mcic "-30"
-		setvar $multiple 1154
-
-	else
-		setvar $mcic 0
-		setvar $multiple 1154
-
-	end
-elseif ($prodtosell = "equ")
-	if ($portmaxinit >= 1393)
-		setvar $mcic "-65"
-		setvar $multiple 1347
-
-	elseif ($portmaxinit >= 1386)
-		setvar $mcic "-64"
-		setvar $multiple 1341
-
-	elseif ($portmaxinit >= 1379)
-		setvar $mcic "-63"
-		setvar $multiple 1336
-
-	elseif ($portmaxinit >= 1372)
-		setvar $mcic "-62"
-		setvar $multiple 1330
-
-	elseif ($portmaxinit >= 1365)
-		setvar $mcic "-61"
-		setvar $multiple 1324
-
-	elseif ($portmaxinit >= 1358)
-		setvar $mcic "-60"
-		setvar $multiple 1319
-
-	elseif ($portmaxinit >= 1351)
-		setvar $mcic "-59"
-		setvar $multiple 1313
-
-	elseif ($portmaxinit >= 1344)
-		setvar $mcic "-58"
-		setvar $multiple 1307
-
-	elseif ($portmaxinit >= 1337)
-		setvar $mcic "-57"
-		setvar $multiple 1302
-
-	elseif ($portmaxinit >= 1329)
-		setvar $mcic "-56"
-		setvar $multiple 1296
-
-	elseif ($portmaxinit >= 1323)
-		setvar $mcic "-55"
-		setvar $multiple 1291
-
-	elseif ($portmaxinit >= 1315)
-		setvar $mcic "-54"
-		setvar $multiple 1285
-
-	elseif ($portmaxinit >= 1308)
-		setvar $mcic "-53"
-		setvar $multiple 1279
-
-	elseif ($portmaxinit >= 1301)
-		setvar $mcic "-52"
-		setvar $multiple 1274
-
-	elseif ($portmaxinit >= 1294)
-		setvar $mcic "-51"
-		setvar $multiple 1268
-
-	elseif ($portmaxinit >= 1287)
-		setvar $mcic "-50"
-		setvar $multiple 1262
-
-	elseif ($portmaxinit >= 1279)
-		setvar $mcic "-49"
-		setvar $multiple 1254
-
-	elseif ($portmaxinit >= 1272)
-		setvar $mcic "-48"
-		setvar $multiple 1247
-
-	elseif ($portmaxinit >= 1265)
-		setvar $mcic "-47"
-		setvar $multiple 1246
-
-	elseif ($portmaxinit >= 1258)
-		setvar $mcic "-46"
-		setvar $multiple 1241
-
-	elseif ($portmaxinit >= 1251)
-		setvar $mcic "-45"
-		setvar $multiple 1235
-
-	elseif ($portmaxinit >= 1243)
-		setvar $mcic "-44"
-		setvar $multiple 1229
-
-	elseif ($portmaxinit >= 1236)
-		setvar $mcic "-43"
-		setvar $multiple 1224
-
-	elseif ($portmaxinit >= 1229)
-		setvar $mcic "-42"
-		setvar $multiple 1218
-
-	elseif ($portmaxinit >= 1221)
-		setvar $mcic "-41"
-		setvar $multiple 1213
-
-	elseif ($portmaxinit >= 1214)
-		setvar $mcic "-40"
-		setvar $multiple 1208
-
-	elseif ($portmaxinit >= 1206)
-		setvar $mcic "-39"
-		setvar $multiple 1201
-
-	elseif ($portmaxinit >= 1199)
-		setvar $mcic "-38"
-		setvar $multiple 1196
-
-	elseif ($portmaxinit >= 1192)
-		setvar $mcic "-37"
-		setvar $multiple 1190
-
-	elseif ($portmaxinit >= 1184)
-		setvar $mcic "-36"
-		setvar $multiple 1185
-
-	elseif ($portmaxinit >= 1177)
-		setvar $mcic "-35"
-		setvar $multiple 1180
-
-	elseif ($portmaxinit >= 1169)
-		setvar $mcic "-34"
-		setvar $multiple 1174
-
-	elseif ($portmaxinit >= 1162)
-		setvar $mcic "-33"
-		setvar $multiple 1169
-
-	elseif ($portmaxinit >= 1154)
-		setvar $mcic "-32"
-		setvar $multiple 1164
-
-	elseif ($portmaxinit >= 1147)
-		setvar $mcic "-31"
-		setvar $multiple 1158
-
-	elseif ($portmaxinit >= 1139)
-		setvar $mcic "-30"
-		setvar $multiple 1152
-
-	elseif ($portmaxinit >= 1132)
-		setvar $mcic "-29"
-		setvar $multiple 1149
-
-	elseif ($portmaxinit >= 1124)
-		setvar $mcic "-28"
-		setvar $multiple 1144
-
-	elseif ($portmaxinit >= 1116)
-		setvar $mcic "-27"
-		setvar $multiple 1136
-
-	elseif ($portmaxinit >= 1109)
-		setvar $mcic "-26"
-		setvar $multiple 1132
-
-	elseif ($portmaxinit >= 1101)
-		setvar $mcic "-25"
-		setvar $multiple 1126
-
-	elseif ($portmaxinit >= 1093)
-		setvar $mcic "-24"
-		setvar $multiple 1122
-
-	elseif ($portmaxinit >= 1086)
-		setvar $mcic "-23"
-		setvar $multiple 1117
-
-	elseif ($portmaxinit >= 1078)
-		setvar $mcic "-22"
-		setvar $multiple 1110
-
-	elseif ($portmaxinit >= 1071)
-		setvar $mcic "-21"
-		setvar $multiple 1105
-
-	elseif ($portmaxinit >= 1063)
-		setvar $mcic "-20"
-		setvar $multiple 1102
-
-	else
-		setvar $mcic 0
-		setvar $multiple 1102
-
-	end
-end
-setvar $counter $offer
-divide $counter 10
-multiply $counter $multiple
-divide $counter 100
-send $counter&"*"
-setvar $midhaggles 0
-
-:sellofferloop
-settextlinetrigger sellprice :sellprice "We'll buy them for"
-settextlinetrigger sellfinaloffer :sellfinaloffer "Our final offer"
-
-settextlinetrigger sellexperience :sellexperience "experience point(s)"
-settextlinetrigger sellyouhave :sellyouhave "You have"
-
-settextlinetrigger sellscrewup1 :sellscrewup "Get real ion-brain, make me a real offer."
-settextlinetrigger sellscrewup2 :sellscrewup "This is the big leagues Jr.  Make a real offer."
-settextlinetrigger sellscrewup3 :sellscrewup "My patience grows short with you."
-settextlinetrigger sellscrewup4 :sellscrewup "I have much better things to do than waste my time.  Try again."
-settextlinetrigger sellscrewup5 :sellscrewup "HA! HA, ha hahahhah hehehe hhhohhohohohh!  You choke me up!"
-settextlinetrigger sellscrewup6 :sellscrewup "Quit playing around, you're wasting my time!"
-settextlinetrigger sellscrewup7 :sellscrewup "Make a real offer or get the h"
-settextlinetrigger sellscrewup8 :sellscrewup "WHAT?!@!? you must be crazy!"
-settextlinetrigger sellscrewup9 :sellscrewup "So, you think I'm as stupid as you look? Make a real offer."
-settextlinetrigger sellscrewup10 :sellscrewup "What do you take me for, a fool?  Make a real offer!"
-pause
-pause
-
-:sellscrewup
-killalltriggers
-multiply $counter 98
-divide $counter 100
-send $counter&"*"
-goto :sellofferloop
-
-:sellprice
-killalltriggers
-add $midhaggles 1
-setvar $old_offer $offer
-setvar $old_counter $counter
-getword currentline $offer 5
-striptext $offer ","
-
-setvar $offer_change $offer
-subtract $offer_change $old_offer
-if ($mcic > "-35")
-	multiply $offer_change 75
-	divide $offer_change 100
-	subtract $counter $offer_change
-	subtract $counter 25
-elseif ($mcic > "-55")
-	multiply $offer_change 65
-	divide $offer_change 100
-	subtract $counter $offer_change
-	subtract $counter 25
-else
-	multiply $offer_change 60
-	divide $offer_change 100
-	subtract $counter $offer_change
-	subtract $counter 10
-end
-send $counter&"*"
-goto :sellofferloop
-
-:sellfinaloffer
-killalltriggers
-
-if (($prodtosell = "ore") and (($mcic <= "-75") and (($portbuying >= 25000) and (($midhaggles < 1) and ($ore_sell_failures < 2)))))
-	setvar $forcefail 1
-	setvar $thisorefailed 1
-elseif (($prodtosell = "org") and ((($mcic <= "-60") and ((($portbuying >= 25000) and ((($midhaggles < 2) and (($thisorefailed = 1) or ($org_sell_failures < 4)))))))))
-	setvar $forcefail 1
-	setvar $thisorgfailed 1
-elseif (($prodtosell = "org") and ((($mcic <= "-60") and ((($portbuying >= 15000) and ((($midhaggles < 1) and (($thisorefailed = 1) or ($org_sell_failures < 2)))))))))
-	setvar $forcefail 1
-	setvar $thisorgfailed 1
-elseif (($prodtosell = "equ") and ((($mcic <= "-55") and ((($portbuying >= 20000) and ((($midhaggles < 2) and (($thisorefailed = 1) or ($thisorgfailed = 1) or ($equ_sell_failures < 4)))))))))
-	setvar $forcefail 1
-	setvar $thisequfailed 1
-elseif (($prodtosell = "equ") and ((($mcic <= "-55") and ((($portbuying >= 12000) and ((($midhaggles < 1) and (($thisorefailed = 1) or ($thisorgfailed = 1) or ($equ_sell_failures < 2)))))))))
-	setvar $forcefail 1
-	setvar $thisequfailed 1
-else
-	setvar $forcefail 0
-
-end
-if ($forcefail = 0)
-	setvar $old_offer $offer
-	setvar $old_counter $counter
-	getword currentline $offer 5
-	striptext $offer ","
-	setvar $offer_change $offer
-	subtract $offer_change $old_offer
-	if ($prodtosell = "ore")
-		multiply $offer_change 30
-	elseif ($prodtosell = "org")
-		multiply $offer_change 27
-	elseif ($prodtosell = "equ")
-		multiply $offer_change 25
-	end
-	divide $offer_change 10
-	subtract $counter $offer_change
-	subtract $counter 10
-	send $counter&"*"
-else
-
-	send $counter&"*"
-end
-goto :sellofferloop
-
-:sellnotinterested
-killalltriggers
-goto :sellhagglefailed
-
-:sellexperience
-killalltriggers
-getword currentline $exp_bonus 7
-add $player~experience $exp_bonus
-goto :sellofferloop
-
-:sellyouhave
-killalltriggers
-setvar $oldcredits $player~credits
-getword currentline $player~credits 3
-striptext $player~credits ","
-if ($oldcredits = $player~credits)
-	setvar $currenthaggle "failed"
-	goto :sellhagglefailed
-else
-	setvar $currenthaggle "succeeded"
-	goto :sellhagglesucceeded
-end
-
-:sellhagglefailed
-if ($prodtosell = "ore")
-	add $ore_sell_failures 1
-elseif ($prodtosell = "org")
-	add $org_sell_failures 1
-elseif ($prodtosell = "equ")
-	add $equ_sell_failures 1
-end
-if ($selldelay > 99)
-	setdelaytrigger selldelay :selldelay $selldelay
-	pause
-
-	:selldelay
-end
-return
-
-:sellhagglesucceeded
-setvar $perunit $counter
-divide $perunit $portbuying
-
-setvar $selloutput "'"
-setvar $selloutput $selloutput&$portbuying&" "&$prodtosell&" for "&$counter&" cr"
-setvar $selloutput $selloutput&" - "
-if ($prodtosell = "ore")
-	setvar $selloutput $selloutput&$ore_sell_failures
-elseif ($prodtosell = "org")
-	setvar $selloutput $selloutput&$org_sell_failures
-elseif ($prodtosell = "equ")
-	setvar $selloutput $selloutput&$equ_sell_failures
-end
-setvar $selloutput $selloutput&" fails"
-setvar $selloutput $selloutput&" - "&$perunit&"/unit"
-
-setvar $selloutput $selloutput&" - MCIC "&$mcic
-if ($prodtosell = "ore")
-	setvar $selloutput $selloutput&"/-90*"
-	setvar $oreselloutput $selloutput
-	setvar $oreprofit $counter
-elseif ($prodtosell = "org")
-	setvar $selloutput $selloutput&"/-75*"
-	setvar $orgselloutput $selloutput
-	setvar $orgprofit $counter
-elseif ($prodtosell = "equ")
-	setvar $selloutput $selloutput&"/-65*"
-	setvar $equselloutput $selloutput
-	setvar $equprofit $counter
-
-end
-if ($selldelay > 99)
-	setdelaytrigger selldelay :selldelay2 $selldelay
-	pause
-	pause
-
-	:selldelay2
-end
-return
-
-:negotiateland
-if ($startinglocation = "Citadel")
-	send "L "&$planet&"* "
-	gosub :getplanetinfo
-	send "c "
-elseif ($startinglocation = "Planet")
-	send "L "&$planet&"* "
-	gosub :getplanetinfo
-end
-return
-
-:exitneg
-send "'Planet Negotiation exiting --- "&$exit_message&"*"
 return
 
 :getinfo
@@ -1813,3 +742,4 @@ include "source\include\loadvars"
 include "source\include\help"
 include "source\include\planethaggle"
 include "source\include\sector"
+include "source\include\lsd"

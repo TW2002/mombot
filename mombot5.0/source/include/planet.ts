@@ -31,8 +31,7 @@ pause
 :planet~planetpromptonly
 killalltriggers
 swaiton "Command [TL"
-gosub :player~msgs_on
-return
+goto :countdone
 
 :planet~planetline
 killalltriggers
@@ -105,7 +104,9 @@ pause
 
 :countdone
 killalltriggers
-gosub :player~msgs_on
+if ($player~was_silent <> true)
+	gosub :player~msgs_on
+end
 return
 
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -127,6 +128,7 @@ return
 # $planetlist[x][11] = fighters
 # $planetlist[x][12] = credits
 # $planetlist[x][13] = type (pers or corp)
+# $planetlist[x][14] = compact scan population (0 = empty, -1 = unavailable)
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 gosub :player~currentprompt
 setvar $startingprompt $player~current_prompt
@@ -145,7 +147,7 @@ if ($player~current_prompt <> "Command")
 	return
 end
 
-setarray $planetlist SECTORS 13
+setarray $planetlist SECTORS 14
 setvar $planetlistcount 0
 setvar $pers false
 send "tl"
@@ -187,6 +189,17 @@ settextlinetrigger gotplanet2 :gotplanet2 "  "
 pause
 :gotplanet2
 setvar $line currentline
+setvar $planetlist[$planetlistcount][14] -1
+getwordpos $line $population_start "("
+getwordpos $line $population_end ")"
+if (($population_start > 0) and ($population_end > $population_start))
+	gettext $line $population "(" ")"
+	striptext $population ","
+	striptext $population " "
+	if ($population <> "")
+		setvar $planetlist[$planetlistcount][14] $population
+	end
+end
 replacetext $line "M0" "M 0"
 replacetext $line "M1" "M 1"
 replacetext $line "M2" "M 2"
@@ -580,7 +593,12 @@ setvar $planet~max[3] 0
 setvar $planet~max[4] 0
 
 if ($planet~noheader = 0)
-	send "*"
+	if ($planet~info_on_landing = true)
+		setvar $planet~info_on_landing false
+		setstrigger planetinfo_landing_prompt :planet~planetinfo_landing_prompt "Planet command"
+	else
+		send "*"
+	end
 	:planetheaderstart
 	killtrigger planetinfo2
 	settextlinetrigger planetinfo2 :planetinfo2 "Planet #"
@@ -591,11 +609,16 @@ end
 
 goto :planetinfostart
 
+:planet~planetinfo_landing_prompt
+send "*"
+pause
+
 :planet~planetinfo2
 getwordpos currentline $pos "Planet #"
 if ($pos > 1)
 	goto :planetheaderstart
 end
+killtrigger planetinfo_landing_prompt
 setvar $planet~citadel 0
 setvar $planet~sector_cannon 0
 setvar $planet~atmosphere_cannon 0
@@ -1045,7 +1068,12 @@ return
 :planet~landingsub
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 gosub :killlandingtriggers
-send "lz" #8 $planet~planet "*"
+# Opt in to spacebar list aborts without changing existing callers' macros.
+if ($planet~fastlanding = true)
+	send "l " $planet~planet "*"
+else
+	send "lz" #8 $planet~planet "*"
+end
 setvar $planet~successfulcitadel false
 setvar $planet~successfulplanet false
 # old typo, leaving in place for old scripts
@@ -1123,7 +1151,11 @@ if ($planet~nocit = true)
 	return
 end
 
-send "c"
+if ($planet~fastlanding = true)
+	send "c "
+else
+	send "c"
+end
 
 setstrigger build_cit :build_cit "Do you wish to construct one?"
 setstrigger in_cit :in_cit "Citadel command"
@@ -1737,30 +1769,71 @@ if ($movefailed = true)
 	return
 end
 
-if ($player~credits >= $planet~moveamount)
-	send "q q l "&$planet~planettofill&"* ctt"&$moveamount&"* q q l "&$startingplanet&"* ctf"&$moveamount&"* q q "
-	setvar $planet~movesuccess true
-	return
-end
-
 while ($moveamount > 0)
-	setvar $credstoget ($moveamount - $player~credits)
-	if ($credstoget > 999999999)
-		setvar $credstoget (999999999 - $player~credits)
+	setvar $credstomove $moveamount
+	if ($credstomove > 999999999)
+		setvar $credstomove 999999999
 	end
-	send "tf" & $credstoget & "* "
-	add $player~credits $credstoget
-	subtract $moveamount $player~credits
-	send "q q l "&$planet~planettofill&"* ctt"&$player~credits&"* q q l "&$startingplanet&"* c"
-	setvar $player~credits 0
+	setvar $transfercredits ($credstomove - $player~credits)
+	if ($transfercredits > 0)
+		setvar $transferdirection "f"
+		gosub :movecredstransfer
+		if ($movefailed = true)
+			goto :movecredsfinish
+		end
+	end
+	send "q q l "&$planet~planettofill&"* c"
+	swaiton "Citadel command"
+	setvar $transfercredits $credstomove
+	setvar $transferdirection "t"
+	gosub :movecredstransfer
+	send "q q l "&$startingplanet&"* c"
+	swaiton "Citadel command"
+	if ($movefailed = true)
+		goto :movecredsfinish
+	end
+	subtract $moveamount $credstomove
 end
 
-send "tf"&$startingcredits&"*"
-waiton "You have "
-getword currentline $player~credits 3
-striptext $player~credits ","
+setvar $transfercredits ($startingcredits - $player~credits)
+if ($transfercredits > 0)
+	setvar $transferdirection "f"
+	gosub :movecredstransfer
+end
+
+:movecredsfinish
 send "q q l "&$startingplanet&"* "
 goto :move_done
+
+:movecredstransfer
+setvar $transferexpected $player~credits
+if ($transferdirection = "f")
+	add $transferexpected $transfercredits
+else
+	subtract $transferexpected $transfercredits
+end
+# A radio redraw is not a transfer acknowledgment. Capture only the balance after the amount prompt.
+setstrigger movecredsamount :movecredsamount "How much to transfer?"
+send "t"&$transferdirection&$transfercredits&"*"
+pause
+
+:movecredsamount
+setslinetrigger movecredsbalance :movecredsbalance "You have "
+pause
+
+:movecredsbalance
+getword currentline $player~credits 3
+striptext $player~credits ","
+setstrigger movecredstransferred :movecredstransferred "Citadel command"
+pause
+
+:movecredstransferred
+killtrigger movecredsbalance
+if ($player~credits <> $transferexpected)
+	setvar $movefailed true
+	setvar $moveerror "Credit transfer was not accepted: expected "&$transferexpected&" credits aboard, received "&$player~credits&"."
+end
+return
 
 :movecredsverifydestination
 killalltriggers
@@ -2372,23 +2445,32 @@ loadvar $game~atomic_cost
 loadvar $game~max_planets_per_sector
 setvar $planet~makeplanet_success false
 
-gosub :player~currentprompt
-setvar $startingprompt $player~current_prompt
-setvar $planet~startingprompt $startingprompt
-if ($startingprompt = "Citadel")
-	send "q"
-	swaiton "Planet command"
+if ($planet~makeplanet_command > 0)
+	# Caller is at Command with a current planet list and a known resupply planet.
+	setvar $planet~startingplanet $planet~makeplanet_command
+	setvar $planet~makeplanet_command 0
+	setvar $startingprompt "Command"
+	setvar $planet~startingprompt "Command"
+else
+	setvar $planet~startingplanet 0
 	gosub :player~currentprompt
-end
-if ($player~current_prompt = "Planet")
-	gosub :planet~getplanetinfo
-	setvar $planet~startingplanet $planet~planet
-	send "q"
-	swaiton "Command [TL"
+	setvar $startingprompt $player~current_prompt
+	setvar $planet~startingprompt $startingprompt
+	if ($startingprompt = "Citadel")
+		send "q"
+		swaiton "Planet command"
+		setvar $player~current_prompt "Planet"
+	end
+	if ($player~current_prompt = "Planet")
+		gosub :planet~getplanetinfo
+		setvar $planet~startingplanet $planet~planet
+		send "q"
+		swaiton "Command [TL"
+	end
+	gosub :planet~countplanets
 end
 
 setvar $oldplanetcount 0
-gosub :planet~countplanets
 setvar $oldplanetarraysize $planet~planetcount
 if ($oldplanetarraysize < 1)
 	setvar $oldplanetarraysize 1
@@ -2544,11 +2626,12 @@ setvar $line currentline
 striptext $line "<"
 striptext $line ">"
 getword $line $planetid 1
-send $planetid "* "
+send $planetid "*"
 killtrigger 1
 
 :bust_landed
 killtrigger 2
+setvar $planet~info_on_landing true
 gosub :planet~getplanetinfo
 gosub :planet~updateplanetprods
 
@@ -2572,7 +2655,7 @@ killtrigger makeplanet_destroyed
 killtrigger makeplanet_no_dets
 settextlinetrigger makeplanet_destroyed :makeplanet_destroyed "For blowing up this planet"
 settextlinetrigger makeplanet_no_dets :makeplanet_no_dets "You do not have any Atomic Detonators!"
-send "zdy  "
+send "zdy*"
 pause
 
 :makeplanet_no_dets
@@ -2587,6 +2670,7 @@ goto :bust
 killtrigger makeplanet_destroyed
 killtrigger makeplanet_no_dets
 subtract $dets 1
+swaiton "Command [TL"
 goto :bust
 
 :bust_getid
@@ -2638,7 +2722,7 @@ setvar $buyfigs ($figs - $player~fighters)
 setvar $buyshield ($shield - $player~shields)
 setvar $credits $player~credits
 
-if ($startingprompt = "Planet") or ($startingprompt = "Citadel")
+if ($planet~startingplanet > 0)
 	send "l"&$planet~startingplanet&"* t n t1* m n t* q"
 	swaiton "Planet command"
 	swaiton "Command [TL"

@@ -452,19 +452,25 @@ end
 return
 
 :getemptyships
+setvar $sector~emptyshipcount 0
+setvar $sector~myshipcount 0
 getwordpos $sector~sectordata $sector~posships "[0m[33mShips   [1m:"
 if ($sector~posships > 0)
 	gettext $sector~sectordata $sector~shipdata "[0m[33mShips   [1m:" "[0m[1;32mWarps to Sector(s) [33m:"
-	setvar $sector~shipdata $sector~startline&$sector~shipdata
-	gettext $sector~shipdata $sector~temp $sector~startline $sector~endline
-	setvar $sector~emptyshipcount 0
-	setvar $sector~myshipcount 0
-	while ($sector~temp <> "")
-		getlength $sector~startline&$sector~temp&$sector~endline $sector~length
-		cuttext $sector~shipdata $sector~shipdata ($sector~length + 1) 9999
+	# Split once so large ship listings are neither truncated nor repeatedly copied.
+	striptext $sector~shipdata #13
+	striptext $sector~shipdata #10
+	replacetext $sector~shipdata $sector~startline #13
+	splittext $sector~shipdata $sector~shiplines #13
+	setarray $player~emptyships $sector~shiplines
+	setvar $sector~shipline 1
+	while ($sector~shipline <= $sector~shiplines)
+		gettext $sector~shiplines[$sector~shipline] $sector~temp "" $sector~endline
 		striptext $sector~temp $sector~startline
 		striptext $sector~temp "  "
 		striptext $sector~temp $sector~endline
+		stripansi $sector~plainship $sector~temp
+		getwordpos $sector~plainship $sector~abandoned "[Abandoned], w/"
 		getwordpos $sector~temp $sector~pos2 "[0;35m[[31mOwned by[35m]"
 		if ($sector~pos2 > 0)
 			cuttext $sector~temp $sector~temp $sector~pos2 9999
@@ -483,12 +489,12 @@ if ($sector~posships > 0)
 				add $sector~myshipcount 1
 			end
 			add $sector~emptyshipcount 1
+		elseif ($sector~abandoned > 0)
+			add $sector~emptyshipcount 1
+			setvar $player~emptyships[$sector~emptyshipcount] "Abandoned"
 		end
-		gettext $sector~shipdata $sector~temp $sector~startline $sector~endline
+		add $sector~shipline 1
 	end
-else
-	setvar $sector~emptyshipcount 0
-	setvar $sector~myshipcount 0
 end
 return
 

@@ -518,7 +518,6 @@ setvar $_remain $cashamount
 if (($_tow <> 0) and ($_trickster = ""))
 	setvar $switchboard~message $taglineb & " Complete - Spent: $" & $_spent & " on Ship #" & $_tow & ", OnHand: $" & $_remain & "*"
 	gosub :switchboard~switchboard
-	waitfor "Message sent on sub-space channel"
 elseif ($speacalmsg <> "")
 	send "'*"
 	settextlinetrigger commsron 	:commsron "Comm-link open on sub-space band"
@@ -538,7 +537,6 @@ elseif ($speacalmsg <> "")
 else
 	setvar $switchboard~message $taglineb & " Completed - Spent: $" & $_spent & ", On Hand: $" & $_remain & "*"
 	gosub :switchboard~switchboard
-	waitfor "Message sent on sub-space channel"
 end
 return
 #=---------------------------------------- THE BIG FINISH --------------------------------------------=#

@@ -38,10 +38,20 @@ if ($current_prompt <> "Command")
 	halt
 end
 
+setvar $player~scan_type "None"
+gosub :player~quikstats
+setvar $wppt_density_only (($player~scan_type = "Dens") or ($player~scan_type = "Density"))
+if ($player~scan_type <> "Holo") and ($wppt_density_only <> true)
+	clientmessage "WPPT requires a density or holographic scanner. No movement attempted."
+	halt
+end
+
 reqrecording
 logging off
 
-if (($bot~parm1 = 0) or ($bot~parm1 = 1) or ($bot~parm1 = 2))
+if ($wppt_density_only)
+	setvar $move~scanholo 0
+elseif (($bot~parm1 = 0) or ($bot~parm1 = 1) or ($bot~parm1 = 2))
 	setvar $move~scanholo $bot~parm1
 else
 	setvar $move~scanholo 2
@@ -465,11 +475,17 @@ gosub :move~move
 goto :worldtrade_start
 
 :movecheck
+setvar $portcheck~scanned 0
+if ($wppt_density_only)
+	gosub :wppt_densityscan
+	setvar $move~noscan $portcheck~scanned
+	setvar $move~scannedholo 0
+end
+
 if ($worldtrade~checked)
 	setvar $worldtrade~checked 0
 elseif ((sector.figs.owner[$move~cursector] = "yours") or (sector.figs.owner[$move~cursector] = "belong to your Corp") or (sector.figs.quantity[$move~cursector] = 0))
 	setvar $portcheck~sector $move~cursector
-	setvar $portcheck~scanned 0
 	setvar $portcheck~porttype 1
 	gosub :portcheck
 	setvar $move~noscan $portcheck~scanned
@@ -497,6 +513,18 @@ elseif ((sector.figs.owner[$move~cursector] = "yours") or (sector.figs.owner[$mo
 end
 return
 
+:wppt_densityscan
+if ($wppt_density_only)
+	# With a density-only scanner, S scans immediately; there is no D menu choice.
+	send "s"
+else
+	send "sd"
+end
+waiton "Relative Density Scan"
+swaiton "Command [TL="
+setvar $portcheck~scanned 1
+return
+
 :portcheck
 setvar $portcheck~pair 0
 setvar $portcheck~figged 0
@@ -514,13 +542,10 @@ else
 end
 
 if ($portcheck~scanned = 0)
-	send "sd"
-	waiton "Relative Density Scan"
-	swaiton "Command [TL="
-	setvar $portcheck~scanned 1
+	gosub :wppt_densityscan
 end
 
-if ($portcheck~scanned = 1)
+if ($portcheck~scanned = 1) and ($move~scanholo > 0)
 	setvar $portcheck~holoscan 0
 	setvar $portcheck~i 1
 	getsector $portcheck~sector $portcheck~sectorinfo
@@ -543,7 +568,7 @@ if ($portcheck~scanned = 1)
 	end
 end
 
-if ($portcheck~scanned = 2)
+if ($portcheck~scanned = 2) or (($portcheck~scanned = 1) and ($move~scanholo = 0))
 	setvar $portcheck~i 1
 	setvar $portcheck~class port.class[$portcheck~sector]
 	setvar $portcheck~tradeproda ""
@@ -555,6 +580,20 @@ if ($portcheck~scanned = 2)
 		setvar $portcheck~pairclass port.class[$portcheck~sect]
 		if ($portcheck~sect = $portcheck~sector)
 			setvar $portcheck~pairclass 0
+		end
+		if ($portcheck~scanned = 1) and ($portcheck~pairclass > 0)
+			setvar $portcheck~density sector.density[$portcheck~sect]
+			if ($move~evasion <> 1)
+				setvar $portcheck~figcount sector.figs.quantity[$portcheck~sect]
+				if ($portcheck~density = 105) and ($portcheck~figcount = 0)
+					# A density-only scan can see a single fighter before the database has its count.
+					setvar $portcheck~figcount 1
+				end
+				subtract $portcheck~density ($portcheck~figcount * 5)
+			end
+			if ($portcheck~density <> 100) or (sector.navhaz[$portcheck~sect] > 0) or (sector.anomaly[$portcheck~sect] = true)
+				setvar $portcheck~pairclass 0
+			end
 		end
 
 		if (($portcheck~pairclass > 0) and ((($portcheck~pairclass < 9) and ((((sector.figs.quantity[$portcheck~sect] = 0) or (sector.figs.owner[$portcheck~sect] = "yours") or (sector.figs.owner[$portcheck~sect] = "belong to your Corp") or ((($portcheck~danger = 1) and (sector.figs.owner[$portcheck~sect] <> "Rogue Mercenaries")) and (sector.figs.quantity[$portcheck~sect] <= 20)) or ($portcheck~danger = 2)) and ((((sector.mines.quantity[$portcheck~sect] = 0) or (sector.mines.owner[$portcheck~sect] = "yours") or (sector.mines.owner[$portcheck~sect] = "belong to your Corp") or (($portcheck~danger = 1) and (sector.mines.quantity[$portcheck~sect] <= 5)) or ($portcheck~danger = 2)) and ((((sector.navhaz[$portcheck~sect] = 0) or ((sector.navhaz[$portcheck~sect] <= 3) and ($portcheck~danger = 1)) or ($portcheck~danger = 2)) and ((((sector.planetcount[$portcheck~sect] = 0) or ($portcheck~danger = 2)) and ((sector.tradercount[$portcheck~sect] = 0) or ($portcheck~danger = 2)))))))))))))

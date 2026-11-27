@@ -78,6 +78,9 @@ setvar $merchant~sectors_completed 0
 setvar $merchant~sectors_total 0
 setvar $merchant~ports_upgraded 0
 setvar $merchant~session_profit 0
+setvar $merchant~session_revenue 0
+setvar $merchant~purchase_cost 0
+setvar $merchant~upgrade_cost 0
 setvar $merchant~last_port_name "-"
 setvar $merchant~initial_targets_counted false
 getwordpos " "&$bot~user_command_line&" " $merchant~automerch_pos " __automerch_child__ "
@@ -228,18 +231,20 @@ return
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 :merch_sector
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-if ($nearfig > 0) and ($nearfig <> $player~current_sector)
-	gosub :checkfuelreserve
-	if ($fuelstop = true)
-		return
+if ($nearfig > 0)
+	if ($nearfig <> $player~current_sector)
+		gosub :checkfuelreserve
+		if ($fuelstop = true)
+			return
+		end
+		killalltriggers
+		setvar $planet~warpto $nearfig
+		gosub :planet~pwarp
+		if ($planet~pwarpsuccess = false)
+			return
+		end
+		setvar $player~current_sector $nearfig
 	end
-	killalltriggers
-	setvar $planet~warpto $nearfig
-	gosub :planet~pwarp
-	if ($planet~pwarpsuccess = false)
-		return
-	end
-	setvar $player~current_sector $nearfig
 	gosub :refreshport
 	setvar $oretrading $port~oretrading
 	setvar $orgtrading $port~orgtrading
@@ -269,8 +274,11 @@ if ($nearfig > 0) and ($nearfig <> $player~current_sector)
 	if ($cansellorghere = true)
 		add $thisportvalue $port~orgvalue
 	end
-	if ($salesman = true) and ($merchant~upgrade = true) and (port.exists[$player~current_sector] = true)
+	if ($salesman = true) and (($merchant~upgrade = true) or (($upfuel_fuel = true) and ($buyfuel = true))) and (port.exists[$player~current_sector] = true)
 		gosub :merchant~salesmanupgradeall
+		if ($creditstop = true)
+			return
+		end
 	end
 	if ($salesman <> true) and ($cansellfuelhere <> true) and ($cansellorghere <> true) and ($cansellequiphere <> true)
 		gosub :postport
@@ -287,13 +295,20 @@ if ($nearfig > 0) and ($nearfig <> $player~current_sector)
 			return
 		end
 		if ($planethaggle~sellhagglesucceeded = true)
-			setvar $merchant~port_profit $profit
-			add $merchant~session_profit $merchant~port_profit
+			add $merchant~port_profit $profit
+			add $merchant~session_revenue $profit
+			add $merchant~session_profit $profit
 		else
 			setvar $merchant~port_completed false
 		end
 	else
+		setvar $merchant~sale_credits_before $player~credits
 		gosub :sellnative
+		gosub :player~quikstats
+		setvar $profit ($player~credits - $merchant~sale_credits_before)
+		add $merchant~port_profit $profit
+		add $merchant~session_revenue $profit
+		add $merchant~session_profit $profit
 	end
 
 	if ($salesman)
@@ -318,7 +333,7 @@ if ($nearfig > 0) and ($nearfig <> $player~current_sector)
 		end
 	end
 
-	if ($planet~planetnegotiate <> true) or ($checkmcic = true) or ($uporg = true) or ($upequ = true)
+	if ($checkmcic = true) or ($uporg = true) or ($upequ = true)
 		gosub :player~quikstats
 	end
 	if (($player~credits + $planet~citadel_credits) < 5000000) and ($checkmcic = true) and (($uporg = true) or ($upequ = true))
@@ -688,7 +703,7 @@ format $planet~planet_organics $merchant~display_org "NUMBER"
 format $planet~planet_equipment $merchant~display_equ "NUMBER"
 setvar $merchant~window_text "Sectors:       "&$merchant~display_completed&"/"&$merchant~display_total&"*"
 setvar $merchant~window_text $merchant~window_text&"Upgraded Ports: "&$merchant~display_upgraded&"*"
-setvar $merchant~window_text $merchant~window_text&"Profit:        $"&$merchant~display_profit&"*"
+setvar $merchant~window_text $merchant~window_text&"Net Profit:    $"&$merchant~display_profit&"*"
 setvar $merchant~window_text $merchant~window_text&"Fuel Remaining: "&$merchant~display_fuel&"*"
 setvar $merchant~window_text $merchant~window_text&"Org Remaining:  "&$merchant~display_org&"*"
 setvar $merchant~window_text $merchant~window_text&"Equ Remaining:  "&$merchant~display_equ&"*"
@@ -721,6 +736,9 @@ end
 if ($merchant~porttotal < 0)
 	setvar $merchant~porttotal 0
 end
+if ($merchant~porttotal >= $game~port_max)
+	return
+end
 setvar $merchant~upgradeunits (($game~port_max - $merchant~porttotal) / 10)
 add $merchant~upgradeunits 1
 if ($merchant~upgradeunits <= 0)
@@ -739,16 +757,27 @@ if ($total_creds_needed > $player~credits)
 	send "T F " & $total_creds_needed & "* "
 	setvar $player~credits $total_creds_needed
 end
-send "q q q z a 999* * * * "
+setvar $merchant~upgrade_credits_before $player~credits
+if ($salesman = true)
+	send "q q *"
+else
+	send "q q q z a 999* * * * "
+end
 setvar $port~wrong false
 setvar $port~upgradeamount 0
 gosub :port~domaxport
-if ($port~wrong <> true) and ($port~upgradeamount > 0) and ($merchant~window_upgraded[$player~current_sector] <> true)
+gosub :player~quikstats
+setvar $merchant~upgrade_paid ($merchant~upgrade_credits_before - $player~credits)
+if ($merchant~upgrade_paid > 0)
+	add $merchant~upgrade_cost $merchant~upgrade_paid
+	subtract $merchant~port_profit $merchant~upgrade_paid
+	subtract $merchant~session_profit $merchant~upgrade_paid
+end
+if ($port~wrong <> true) and ($port~upgradeamount > 0) and ($merchant~upgrade_paid > 0) and ($merchant~window_upgraded[$player~current_sector] <> true)
 	setvar $merchant~window_upgraded[$player~current_sector] true
 	add $merchant~ports_upgraded 1
 	gosub :merchant~updatewindow
 end
-gosub :player~quikstats
 gosub :planet~landingsub
 gosub :refreshport
 return
@@ -906,21 +935,17 @@ return
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 :merchant~salesmanupgradeall
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-setvar $total_creds_needed ((300 * 100) + (500 * 100) + (700 * 100) + 500000)
-if (($total_creds_needed > $player~credits) and (($player~credits + $planet~citadel_credits) > $total_creds_needed))
-	setvar $cashonhand $planet~citadel_credits
-	add $cashonhand $player~credits
-	if ($cashonhand > $total_creds_needed)
-		send "T T " & $player~credits & "* "
-		send "T F " & $total_creds_needed & "* "
-		setvar $player~credits $total_creds_needed
+setvar $merchant~upgrade_product 1
+while ($merchant~upgrade_product <= 3)
+	if (($merchant~upgrade_product = 1) and ($buyfuel = true) and ($port~orebuying = "Selling")) or (($merchant~upgrade_product = 2) and ($merchant~upgrade = true) and ($port~orgbuying = "Selling")) or (($merchant~upgrade_product = 3) and ($merchant~upgrade = true) and ($port~equbuying = "Selling"))
+		setvar $port~product $merchant~upgrade_product
+		gosub :upgradeport
+		if ($creditstop = true)
+			return
+		end
 	end
+	add $merchant~upgrade_product 1
 end
-send "q q *O 1 100*O 2 100*O 3 100** "
-gosub :player~quikstats
-gosub :planet~landonplanetentercitadel
-gosub :player~quikstats
-gosub :refreshport
 return
 
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -1060,7 +1085,7 @@ if ($sellingfuel = true)
 		setvar $sellmcicsector $player~current_sector
 		setvar $mcicparameter "OREMCIC"
 		gosub :merchant~sellmcicok
-		if ($sellmcicok = true) and (($checkmcic = true) or ($salesman = true) or ($sellhalf <> true) or (($port~orepercent >= $minpct) and ($port~oretrading > $fuel_half_port_max)))
+		if ($sellmcicok = true) and (($checkmcic = true) or ($salesman = true) or (($port~orepercent >= $minpct) and (($sellhalf <> true) or ($port~oretrading > $fuel_half_port_max))))
 			setvar $cansellfuelhere true
 		end
 	end
@@ -1071,7 +1096,7 @@ if ($sellingorg = true)
 		setvar $sellmcicsector $player~current_sector
 		setvar $mcicparameter "ORGMCIC"
 		gosub :merchant~sellmcicok
-		if ($sellmcicok = true) and (($checkmcic = true) or ($salesman = true) or ($sellhalf <> true) or (($port~orgpercent >= $minpct) and ($port~orgtrading > $org_half_port_max)))
+		if ($sellmcicok = true) and (($checkmcic = true) or ($salesman = true) or (($port~orgpercent >= $minpct) and (($sellhalf <> true) or ($port~orgtrading > $org_half_port_max))))
 			setvar $cansellorghere true
 		end
 	end
@@ -1082,7 +1107,7 @@ if ($sellingequip = true)
 		setvar $sellmcicsector $player~current_sector
 		setvar $mcicparameter "EQUMCIC"
 		gosub :merchant~sellmcicok
-		if ($sellmcicok = true) and (($checkmcic = true) or ($salesman = true) or ($sellhalf <> true) or (($port~equpercent >= $minpct) and ($port~equtrading > $equip_half_port_max)))
+		if ($sellmcicok = true) and (($checkmcic = true) or ($salesman = true) or (($port~equpercent >= $minpct) and (($sellhalf <> true) or ($port~equtrading > $equip_half_port_max))))
 			setvar $cansellequiphere true
 		end
 	end
@@ -1806,7 +1831,13 @@ if ($player~buydownroundsfromparam <= 0)
 	setvar $player~buydownroundsfromparam 1
 end
 
+setvar $player~credits_spent 0
 gosub :planethaggle~buy
+if ($player~credits_spent > 0)
+	add $merchant~purchase_cost $player~credits_spent
+	subtract $merchant~port_profit $player~credits_spent
+	subtract $merchant~session_profit $player~credits_spent
+end
 gosub :player~quikstats
 return
 

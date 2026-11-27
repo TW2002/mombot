@@ -167,15 +167,13 @@ else
 	setvar $switchboard~message "Personal "
 end
 setvar $switchboard~message $switchboard~message & "planet #"&$pnum&" is located in sector "&$sector&".*"
-gosub :switchboard~switchboard
-send "q"
-halt
+goto :report
 
 :endtl
 killalltriggers
 setvar $corp false
 send "qcy"
-waitfor "========="
+waiton "========="
 settextlinetrigger noplanets :noplanet "No Planets claimed"
 settextlinetrigger gotplanet :gotplanet "Class"
 settextlinetrigger endcy :noplanet "======   ============"
@@ -201,14 +199,30 @@ if ($listplanets = true)
 		setvar $switchboard~message $switchboard~message & $ptmp
 		add $row_cnt 1
 	end
-	gosub :switchboard~switchboard
-	send "q"
-	halt
+else
+	setvar $switchboard~message "Planet #"&$target&" not found.*"
 end
 
-setvar $switchboard~message "Planet #"&$target&" not found.*"
-gosub :switchboard~switchboard
+:report
+settexttrigger reportprompt :reportprompt "(?=Help)?"
+pause
+
+:reportprompt
+getword currentline $prompt 1
+if (($corp = true) and ($prompt <> "Corporate")) or (($corp = false) and ($prompt <> "Computer"))
+	goto :report
+end
+settexttrigger reportcommand :reportcommand "(?=Help)? :"
 send "q"
+pause
+
+:reportcommand
+getword currentline $prompt 1
+if ($prompt <> "Command")
+	settexttrigger reportcommand :reportcommand "(?=Help)? :"
+	pause
+end
+gosub :switchboard~switchboard
 halt
 
 :padlistentry
