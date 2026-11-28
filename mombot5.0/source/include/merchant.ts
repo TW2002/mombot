@@ -1,7 +1,272 @@
+:merchant~merch_options
+setvar $merch_options_ok false
+setvar $bot~parameter ""
+setvar $minprod $bot~parm1
+isnumber $number $minprod
+if ($number <> true)
+	setvar $bot~parameter $bot~parm1
+	uppercase $bot~parameter
+	setvar $minprod $bot~parm2
+	isnumber $number $minprod
+	if ($number <> true)
+		setvar $minprod 1000
+	end
+end
+if ($minprod <= 0)
+	setvar $switchboard~message "Minimum Port Product must be greater than 0.*"
+	gosub :switchboard~switchboard
+	return
+end
+
+getwordpos $merch_args $pos "hold"
+if ($pos > 0)
+	setvar $planet~planetnegotiate false
+else
+	setvar $planet~planetnegotiate true
+end
+
+getwordpos $merch_args $pos "half"
+if ($pos > 0)
+	setvar $sellhalf true
+else
+	setvar $sellhalf false
+end
+
+getwordpos " "&$merch_args&" " $pos " o "
+if ($pos > 0)
+	setvar $sellingorg true
+else
+	setvar $sellingorg false
+end
+
+getwordpos " "&$merch_args&" " $pos " e "
+if ($pos > 0)
+	setvar $sellingequip true
+else
+	setvar $sellingequip false
+end
+
+getwordpos " "&$merch_args&" " $pos " buyfuel "
+if ($pos > 0)
+	setvar $buyfuel true
+else
+	setvar $buyfuel false
+end
+
+setvar $use_file false
+
+setvar $i 1
+setvar $merch_file ""
+while ($i <= 20)
+	getword $merch_args $word $i ""
+	if ($word = "")
+		goto :done_find_file
+	end
+	lowercase $word
+	if ($word = "file")
+		getword $merch_args $merch_file ($i + 1) ""
+		goto :done_find_file
+	end
+	add $i 1
+end
+
+:done_find_file
+if ($merch_file <> "")
+	fileexists $test $merch_file
+	if ($test = true)
+		readtoarray $merch_file $sectors
+		setvar $use_file true
+	else
+		setvar $switchboard~message "File "&$merch_file&" not found. Halting.*"
+		gosub :switchboard~switchboard
+		return
+	end
+end
+
+setvar $salesman false
+setvar $sellingfuel false
+setvar $nativehagglemode true
+
+if (($sellingorg = false) and ($sellingequip = false))
+	setvar $switchboard~message "Please pick [o]rganics and/or [e]quipment to sell.*"
+	gosub :switchboard~switchboard
+	return
+end
+
+getwordpos $merch_args $pos "docim"
+if ($pos > 0)
+	setvar $docim true
+else
+	setvar $docim false
+end
+
+getwordpos $merch_args $pos "skipcim"
+if ($pos > 0)
+	setvar $skipcim true
+else
+	setvar $skipcim false
+end
+
+getwordpos $merch_args $pos "checkmcic"
+if ($pos > 0)
+	setvar $checkmcic true
+else
+	setvar $checkmcic false
+end
+
+getwordpos $merch_args $pos "upfuel"
+if ($pos > 0)
+	setvar $upfuel true
+else
+	setvar $upfuel false
+end
+
+getwordpos $merch_args $pos "upequ"
+if ($pos > 0)
+	setvar $upequ true
+else
+	setvar $upequ false
+end
+
+getwordpos $merch_args $pos "uporg"
+if ($pos > 0)
+	setvar $uporg true
+else
+	setvar $uporg false
+end
+
+setvar $upmcic -60
+getwordpos $merch_args $pos "upmcic"
+if ($pos > 0)
+	cuttext $merch_args $tmp_command_line $pos 999
+	getword $tmp_command_line $tmpval 2
+	isnumber $test $tmpval
+	if ($test = true)
+		if ($tmpval > 0)
+			setvar $upmcic (0 - $tmpval)
+		else
+			setvar $upmcic $tmpval
+		end
+	else
+		setvar $switchboard~message "Invalid mcic value for upmcic argument"
+		gosub :switchboard~switchboard
+		return
+	end
+end
+
+setvar $sellmcic 0
+getwordpos $merch_args $pos "sellmcic"
+if ($pos > 0)
+	cuttext $merch_args $tmp_command_line $pos 999
+	getword $tmp_command_line $tmpval 2
+	isnumber $test $tmpval
+	if ($test = true)
+		if ($tmpval > 0)
+			setvar $sellmcic (0 - $tmpval)
+		else
+			setvar $sellmcic $tmpval
+		end
+	else
+		setvar $switchboard~message "Invalid mcic value for sellmcic argument"
+		gosub :switchboard~switchboard
+		return
+	end
+end
+
+getwordpos $merch_args $pos "equmcic"
+if ($pos > 0)
+	cuttext $merch_args $tmp_command_line $pos 999
+	getword $tmp_command_line $tmpval 2
+	isnumber $test $tmpval
+	if ($test = true)
+		if ($tmpval > 0)
+			setvar $tmpval (0 - $tmpval)
+		end
+		setvar $upmcic $tmpval
+	else
+		setvar $switchboard~message "Invalid mcic value for equmcic argument"
+		gosub :switchboard~switchboard
+		return
+	end
+end
+
+setvar $minpct 50
+getwordpos $merch_args $pos "minpct"
+if ($pos > 0)
+	cuttext $merch_args $tmp_command_line $pos 999
+	getword $tmp_command_line $tmpval 2
+	striptext $tmpval "%"
+	isnumber $test $tmpval
+	if ($test = true)
+		if ($tmpval > 0)
+			setvar $minpct $tmpval
+		end
+	else
+		setvar $switchboard~message "Invalid value for minpct argument"
+		gosub :switchboard~switchboard
+		return
+	end
+end
+setvar $merch_options_ok true
+return
+
+:merchant~run_merch
+setvar $started_with_product false
+if (($sellingorg = true) and ($planet~planet_organics >= $minprod)) or (($sellingequip = true) and ($planet~planet_equipment >= $minprod))
+	setvar $started_with_product true
+end
+setvar $switchboard~message "Planet Merchant starting up!*"
+gosub :switchboard~switchboard
+setvar $stop_at_fuel_quarter true
+gosub :merchant~merchant
+gosub :haggle~restoreautohaggle
+if ($automerch_direct = true) or ($automerch_child = true)
+	gosub :merchant~merch_result
+end
+return
+
+:merchant~merch_result
+setvar $automerch_sales $sectors_completed
+setvar $automerch_revenue $session_revenue
+setvar $automerch_revenue_known $planet~planetnegotiate
+setvar $automerch_exhausted ""
+# An exhausted search runs past the file or the end of the port queue.
+if ($creditstop <> true) and ($fuelstop <> true)
+	if (($use_file = true) and ($sector_idx > $sectors)) or (($use_file <> true) and ($bottom > $top))
+		if ($sellingorg = true) and ($planet~planet_organics >= $minprod)
+			setvar $automerch_exhausted "o"
+		end
+		if ($sellingequip = true) and ($planet~planet_equipment >= $minprod)
+			setvar $automerch_exhausted $automerch_exhausted&"e"
+		end
+	end
+end
+
+if ($creditstop = true)
+	setvar $automerch_result "credit_stop"
+elseif ($fuelstop = true)
+	setvar $automerch_result "fuel_stop"
+elseif ($automerch_exhausted <> "")
+	if ($sectors_completed > 0)
+		setvar $automerch_result "sold_no_eligible_ports"
+	else
+		setvar $automerch_result "no_eligible_ports"
+	end
+elseif ($started_with_product <> true)
+	setvar $automerch_result "below_minimum"
+elseif ($sectors_completed > 0)
+	setvar $automerch_result "sold"
+else
+	setvar $automerch_result "no_sale"
+end
+return
+
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 :merchant~merchant
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
-logging off
+if ($automerch_direct <> true)
+	logging off
+end
 killalltriggers
 
 if ($docim = true)
@@ -83,6 +348,8 @@ setvar $merchant~purchase_cost 0
 setvar $merchant~upgrade_cost 0
 setvar $merchant~last_port_name "-"
 setvar $merchant~initial_targets_counted false
+setvar $bottom 0
+setvar $top 0
 getwordpos " "&$bot~user_command_line&" " $merchant~automerch_pos " __automerch_child__ "
 if ($merchant~automerch_pos > 0)
 	setvar $merchant~automerch_child true
@@ -102,13 +369,16 @@ if ($merchant~use_file = true)
 	end
 	setvar $merchant~initial_targets_counted true
 end
-if ($merchant~automerch_child <> true)
+if ($merchant~automerch_child <> true) and ($automerch_direct <> true)
 	window "MERCHANT_STATUS" 350 175 "Merchant - "&GAMENAME "ONTOP"
 end
 gosub :merchant~updatewindow
 
 :select_next_port
 while ($sellingorg and ($planet~planet_organics >= $minprod)) or ($sellingequip and ($planet~planet_equipment >= $minprod)) or ($salesman = true)
+	if ($automerch_direct = true) and ($creditstop = true)
+		return
+	end
 	gosub :checkfuelreserve
 	if ($fuelstop = true)
 		return
@@ -214,7 +484,7 @@ while ($sellingorg and ($planet~planet_organics >= $minprod)) or ($sellingequip 
 		add $bottom 1
 	end
 
-	if ($merchant~automerch_child = true)
+	if ($merchant~automerch_child = true) or ($automerch_direct = true)
 		setvar $switchboard~message "No product available to sell at eligible ports*"
 	else
 		setvar $switchboard~message "No ports available*"
@@ -339,6 +609,10 @@ if ($nearfig > 0)
 	if (($player~credits + $planet~citadel_credits) < 5000000) and ($checkmcic = true) and (($uporg = true) or ($upequ = true))
 		setvar $switchboard~message "Not enough credits to continue MCIC check*"
 		gosub :switchboard~switchboard
+		if ($automerch_direct = true)
+			setvar $creditstop true
+			return
+		end
 		halt
 	end
 
@@ -708,7 +982,9 @@ setvar $merchant~window_text $merchant~window_text&"Fuel Remaining: "&$merchant~
 setvar $merchant~window_text $merchant~window_text&"Org Remaining:  "&$merchant~display_org&"*"
 setvar $merchant~window_text $merchant~window_text&"Equ Remaining:  "&$merchant~display_equ&"*"
 setvar $merchant~window_text $merchant~window_text&"Last Port:      "&$merchant~last_port_name&"*"
-if ($merchant~automerch_child = true)
+if ($automerch_direct = true)
+	setwindowcontents "AUTOMERCH_STATUS" $automerch_window_base&"*Current merch run:*"&$window_text
+elseif ($merchant~automerch_child = true)
 	setvar $merchant~automerch_window_text $merchant~window_text
 	savevar $merchant~automerch_window_text
 else
