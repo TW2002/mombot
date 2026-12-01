@@ -6,8 +6,8 @@ reqrecording
 # Description           : Allows Corpies to use you while AFK and a Self Helper
 # Credits           : Oz, Zentock, SupG, Dynarri, Cherokee, Alexio, Xide, Phx, Rincrast, Voltron, Traitor, Parrothead, PSI, Elder Prophet, Caretaker, Deign
 
-setvar $bot~major_version   "5"
-setvar $bot~minor_version   "0.1"
+setvar $bot~major_version "5"
+setvar $bot~minor_version "0.2"
 setvar $bot~default_bot_directory "mombot"
 savevar $bot~major_version
 savevar $bot~minor_version
@@ -21,7 +21,8 @@ savevar $bot~do_not_resuscitate
 loadvar $bot~major_version
 loadvar $bot~minor_version
 
-setvar $bot~mombot_folder_config "scripts/mombot"&$bot~major_version&"_"&$bot~minor_version&".cfg"
+# Keep the folder locator stable across version.revision.update releases.
+setvar $bot~mombot_folder_config "scripts/mombot5_0.1.cfg"
 fileexists $bot~folder_config_exists $bot~mombot_folder_config
 if ($bot~folder_config_exists)
 	read $bot~mombot_folder_config $bot~mombot_directory 1

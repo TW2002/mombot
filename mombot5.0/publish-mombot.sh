@@ -91,6 +91,19 @@ if ! command -v zip >/dev/null 2>&1; then
   exit 1
 fi
 
+# Reserve one update number per publish attempt, never per compile or Git remote.
+# Failed attempts keep their reserved number so it cannot identify two payloads.
+python3 "$ROOT/version.py" --check
+COMPILER="${TWXC_PATH:-$(command -v twxc || true)}"
+if [[ ! -x "$COMPILER" ]]; then
+  echo "Compiler not found or not executable: $COMPILER" >&2
+  exit 1
+fi
+if [[ "${MOMBOT_REUSE_VERSION:-0}" != 1 ]]; then
+  python3 "$ROOT/version.py" --bump
+fi
+(cd "$ROOT" && "$COMPILER" --strict-includes source/mombot.ts)
+
 mkdir -p "$LIVE_HELP" "$LIVE_INCLUDE" "$RELEASE_HELP" "$RELEASE_INCLUDE"
 
 sync_runtime_dir() {
@@ -164,6 +177,9 @@ echo "Copied $SOURCE_ALIASES to $RELEASE_TREE/aliases.cfg"
 cp "$SOURCE_MOMBOT_CFG" "$RELEASE_TREE/mombot.cfg"
 echo "Copied $SOURCE_MOMBOT_CFG to $RELEASE_TREE/mombot.cfg"
 
+cp "$SOURCE/mombot-version.json" "$RELEASE_TREE/mombot-version.json"
+cp "$SOURCE/mombot-version.json" "$LIVE_ROOT/mombot-version.json"
+cp "$SOURCE_MOMBOT_CTS" "$LIVE_ROOT/mombot.cts"
 cp "$SOURCE_MOMBOT_CTS" "$RELEASE_TREE/mombot.cts"
 echo "Copied $SOURCE_MOMBOT_CTS to $RELEASE_TREE/mombot.cts"
 

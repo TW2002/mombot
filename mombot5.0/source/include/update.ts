@@ -285,7 +285,11 @@ setvar $switchboard~message $switchboard~message&"          - Fighter Grid Repor
 
 return
 
+#-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 :update~cim
+#-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+goto :update~cim2
+
 loadvar $player~unlimitedgame
 loadvar $game~ptradesetting
 loadvar $bot~bot_turn_limit
@@ -472,6 +476,113 @@ end
 setvar $switchboard~message $switchboard~message & "*CIM Processing Complete!*"
 gosub :switchboard~switchboard
 setarray $mcic 10
+return
+
+#-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+:update~cim2
+#-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
+loadvar $player~unlimitedgame
+loadvar $game~ptradesetting
+loadvar $bot~bot_turn_limit
+loadvar $game~port_max
+loadvar $game~ptradesetting
+loadvar $bot~mcic_file
+
+gosub :player~quikstats
+setvar $startinglocation $player~current_prompt
+isnumber $test $bot~parm1
+if ($test)
+	if ($bot~parm1 > 0)
+		setvar $upgradelimit $bot~parm1
+	else
+		setvar $upgradelimit 10000
+	end
+else
+	setvar $upgradelimit 10000
+end
+setvar $switchboard~message "Stand By - CIMMING . . .*"
+gosub :switchboard~switchboard
+if (($bot~parm1 = "warps") or ($bot~parm1 = "warp"))
+	send "^iq"
+	setvar $switchboard~message "Warp Data CIM Complete*"
+	gosub :switchboard~switchboard
+	return
+else
+	send "^rq"
+end
+swaiton ":"
+setvar $cim_count 0
+setvar $upped_count 0
+setvar $goodports 0
+settextlinetrigger cimline :cimline "%"
+settextlinetrigger endcim :endcim ": ENDINTERROG"
+pause
+
+:cimline
+add $cim_count 1
+setvar $cimline currentline
+striptext $cimline "-"
+striptext $cimline "%"
+getword $cimline $cim_sector 1
+getword $cimline $currentfuel 2
+getword $cimline $fuelpct 3
+getword $cimline $currentorg 4
+getword $cimline $orgpct 5
+getword $cimline $currentequip 6
+getword $cimline $equippct 7
+
+setvar $isupped false
+multiply $currentfuel 100
+if ($fuelpct <> 0)
+	divide $currentfuel $fuelpct
+end
+if ($currentfuel > $upgradelimit)
+	setvar $isupped true
+end
+
+multiply $currentorg 100
+if ($orgpct <> 0)
+	divide $currentorg $orgpct
+end
+if ($currentorg > $upgradelimit)
+	setvar $isupped true
+end
+
+multiply $currentequip 100
+if ($equippct <> 0)
+	divide $currentequip $equippct
+end
+if ($currentequip > $upgradelimit)
+	setvar $isupped true
+end
+
+if ($isupped = true)
+	add $upped_count 1
+end
+
+if (port.buyorg[$cim_sector] = true)
+	getsectorparameter $cim_sector "ORGMCIC" $tmp_orgmcic
+	if ($tmp_orgmcic <= "-65")
+		add $goodports 1
+	end
+end
+
+if (port.buyequip[$cim_sector] = true)
+	getsectorparameter $cim_sector "EQUMCIC" $tmp_equmcic
+	if ($tmp_equmcic <= "-60")
+		add $goodports 1
+	end
+end
+
+settextlinetrigger cimline :cimline "%"
+pause
+
+:endcim
+killalltriggers
+setvar $switchboard~message "Upped Ports (At least "&$upgradelimit&" product level): "&$upped_count&"*"
+setvar $switchboard~message $switchboard~message & "Ports with MCIC at least -60/-65: "&$goodports&"*"
+setvar $switchboard~message $switchboard~message & "CIM Processing Complete!*"
+gosub :switchboard~switchboard
 return
 
 include "source\include\player"

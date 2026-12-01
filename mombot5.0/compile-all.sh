@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SOURCE="$ROOT/source"
+python3 "$ROOT/version.py" --check
 SYNC_SCRIPT="$ROOT/sync-live.sh"
 
 if [[ -n "${TWXC_PATH:-}" ]]; then

@@ -48,6 +48,7 @@ setvar $grid~i 1
 setvar $grid~surroundstring "c v 0* y* "&$player~current_sector&"* q "
 setvar $player~surroundoutput ""
 setvar $grid~yourowncount 0
+setvar $grid~ownership_checked false
 if ($player~dropoffensive = true)
 	setvar $grid~deployfig "o"
 elseif ($player~droptoll = true)
@@ -64,15 +65,19 @@ while (sector.warps[$player~current_sector][$grid~i] > 0)
 		waiton "ENDINTERROG"
 		getdistance $grid~distance $grid~adj_sec $player~current_sector
 	end
-	setvar $grid~containsshieldedplanet false
+	setvar $grid~visible_shields 0
 	setvar $grid~p 1
 	while ($grid~p <= sector.planetcount[$grid~adj_sec])
-		getword sector.planets[$grid~adj_sec][$grid~p] $grid~test 1
-		if ($grid~test = "<<<<")
-			setvar $grid~containsshieldedplanet true
+		setvar $grid~planet_row sector.planets[$grid~adj_sec][$grid~p]
+		lowercase $grid~planet_row
+		getword $grid~planet_row $grid~test 1
+		getwordpos $grid~planet_row $grid~shield_pos "(shielded)"
+		if ($grid~test = "<<<<") or ($grid~shield_pos > 0)
+			add $grid~visible_shields 1
 		end
 		add $grid~p 1
 	end
+	setvar $grid~unsafe_shields ($grid~visible_shields > 0)
 	setvar $grid~tempoffodd $ship~ship_offensive_odds
 	multiply $grid~tempoffodd $ship~ship_max_attack
 	divide $grid~tempoffodd 12
@@ -97,13 +102,18 @@ while (sector.warps[$player~current_sector][$grid~i] > 0)
 		setvar $player~surroundoutput $player~surroundoutput&"(Surround) Avoided user-avoided sector "&$grid~adj_sec&".*"
 	elseif ((sector.planetcount[$grid~adj_sec] > 0) and $player~surroundavoidallplanets)
 		setvar $player~surroundoutput $player~surroundoutput&"(Surround) Avoided planet in sector "&$grid~adj_sec&".*"
-	elseif (($grid~containsshieldedplanet = true) and ($player~surroundavoidshieldedonly = true))
-		setvar $player~surroundoutput $player~surroundoutput&"(Surround) Avoided shielded planet in sector "&$grid~adj_sec&".*"
 	elseif ($grid~distance > 1)
 		setvar $player~surroundoutput $player~surroundoutput&"(Surround) Avoided one way in sector "&$grid~adj_sec&".*"
 	elseif (($player~surroundpassive = true) and (((sector.anomaly[$grid~adj_sec] = true) and (($grid~limpowner <> "belong to your Corp") and ($grid~limpowner <> "yours"))) or ((sector.figs.quantity[$grid~adj_sec] > 0) and ($grid~aliencheck <> "the")) or ((sector.mines.quantity[$grid~adj_sec] > 0) and (($grid~mineowner <> "belong to your Corp") and ($grid~mineowner <> "yours")))))
 		setvar $player~surroundoutput $player~surroundoutput&"(Surround) Avoided non-passive situation in sector "&$grid~adj_sec&".*"
 	else
+		if ($grid~unsafe_shields = true)
+			gosub :grid~surround_check_ownership
+			if ($grid~unsafe_shields = true)
+				setvar $player~surroundoutput $player~surroundoutput&"(Surround) Skipped shielded sector "&$grid~adj_sec&".*"
+				goto :grid~next_surround_sector
+			end
+		end
 		setvar $grid~surroundstring $grid~surroundstring&" m z "&$grid~adj_sec&"* z a "&$ship~ship_max_attack&"* * "
 		if (($player~surroundfigs > 0) and ($player~fighters > $player~surroundfigs))
 			setvar $grid~surroundstring $grid~surroundstring&"f z"&$player~surroundfigs&"*zc"&$grid~deployfig&"*  "
@@ -126,6 +136,7 @@ while (sector.warps[$player~current_sector][$grid~i] > 0)
 			setvar $grid~surroundstring $grid~surroundstring&"za z "&$ship~ship_max_attack&"* * "
 		end
 	end
+	:grid~next_surround_sector
 	add $grid~i 1
 end
 if ((($player~surroundfigs > 0) and ($player~fighters > $player~surroundfigs)) and (($player~current_sector <> $map~stardock) and ($player~current_sector > 10)))
@@ -135,6 +146,52 @@ if ((($player~surroundfigs > 0) and ($player~fighters > $player~surroundfigs)) a
 	setsectorparameter $grid~target "FIGSEC" true
 end
 send $grid~surroundstring
+return
+
+:grid~surround_check_ownership
+setvar $grid~unsafe_shields true
+if ($player~surroundavoidshieldedonly = true)
+	return
+end
+if ($grid~ownership_checked <> true)
+	setvar $grid~ownership_checked true
+	setvar $planet~planetlistcount 0
+	setvar $planet~listpersonal true
+	isnumber $grid~corp_known $player~corp
+	setvar $planet~getplanets_personal_only true
+	if ($grid~corp_known = true)
+		setvar $planet~getplanets_personal_only ($player~corp <= 0)
+	end
+	gosub :planet~getplanets
+	swaiton "Command [TL"
+end
+
+# The holo list has no owners. Distinct owned registries must account for every visible shield.
+setvar $grid~owned_ids " "
+setvar $grid~owned_shields 0
+setvar $grid~owned_i 1
+while ($grid~owned_i <= $planet~planetlistcount)
+	if ($planet~planetlist[$grid~owned_i][1] = $grid~adj_sec)
+		setvar $grid~owned_id $planet~planetlist[$grid~owned_i]
+		isnumber $grid~owned_id_valid $grid~owned_id
+		getwordpos $grid~owned_ids $grid~owned_id_seen " "&$grid~owned_id&" "
+		if ($grid~owned_id_valid = true) and ($grid~owned_id_seen = 0)
+			if ($grid~owned_id > 0)
+				setvar $grid~owned_ids $grid~owned_ids&$grid~owned_id&" "
+				isnumber $grid~owned_shield_valid $planet~planetlist[$grid~owned_i][4]
+				if ($grid~owned_shield_valid = true)
+					if ($planet~planetlist[$grid~owned_i][4] > 0)
+						add $grid~owned_shields 1
+					end
+				end
+			end
+		end
+	end
+	add $grid~owned_i 1
+end
+if ($grid~owned_shields = $grid~visible_shields)
+	setvar $grid~unsafe_shields false
+end
 return
 
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-

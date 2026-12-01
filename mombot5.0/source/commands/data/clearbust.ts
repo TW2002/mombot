@@ -45,6 +45,6 @@ end
 
 halt
 
-#include "source\include\help"
-#include "source\include\player.ts"
-#include "source\include\loadvars.ts"
+include "source\include\help"
+include "source\include\player.ts"
+include "source\include\loadvars.ts"

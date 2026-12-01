@@ -299,9 +299,11 @@ setvar $BUSTED FALSE
 setarray $EQUIPATPORT SECTORS
 setarray $FUELATPORT SECTORS
 setarray $BUILDINGPORT SECTORS
+setarray $wsst_unconfirmed_steals SECTORS
 
 window "CASH" 300 170 "World SST - "&GAMENAME "ONTOP"
 gosub :DISPLAYCREDITS
+setvar $wsst_resume_ready TRUE
 :WSST
 
 
@@ -310,6 +312,25 @@ if (($player~unlimitedgame = FALSE) and ($player~turns <= $bot~bot_turn_limit))
   goto :ENDSST
 end
 gosub :FINDSSTPORTS
+
+# During recovery, resume at the other port if the current one was the last steal.
+if ($wsst_resume_guard)
+  if ((($INSHIP1) and ($SHIP1SECTOR = $wsst_resume_lra)) or (($INSHIP1 = FALSE) and ($SHIP2SECTOR = $wsst_resume_lra)))
+    if ($INSHIP1)
+      setvar $wsst_resume_expected $WSST_SHIP2
+      setvar $wsst_resume_expected_sector $SHIP2SECTOR
+    else
+      setvar $wsst_resume_expected $WSST_SHIP1
+      setvar $wsst_resume_expected_sector $SHIP1SECTOR
+    end
+    setvar $wsst_resuming TRUE
+    gosub :~wsstsafety~arm
+    gosub :TRANSPORT
+    gosub :WSSTRESUMESTATS
+    setvar $wsst_resuming FALSE
+    killtrigger wsst_recovery_timeout
+  end
+end
 
 setvar $BUSTED FALSE
 while ($BUSTED = FALSE)
@@ -419,6 +440,9 @@ pause
 :OUTOFRANGE
 :NONEAVAILABLE
 
+if ($wsst_resuming)
+  goto :~wsstsafety~resumefailed
+end
 killtrigger 1
 killtrigger 2
 killtrigger 3
@@ -1030,9 +1054,11 @@ end
     end
 
     if ($INSHIP1)
+      setvar $wsst_pending_steal $SHIP1SECTOR
       send $SEND&$WSST_SHIP2&"*  * "
       setvar $INSHIP1 FALSE
     else
+      setvar $wsst_pending_steal $SHIP2SECTOR
       send $SEND&$WSST_SHIP1&"*  * "
       setvar $INSHIP1 TRUE
     end
@@ -1063,6 +1089,8 @@ end
   pause
   :SUCCESS
 
+  setvar $wsst_pending_steal 0
+  setvar $wsst_resume_guard FALSE
   add $player~experience $STAKE
   savevar $player~experience
   if ($INSHIP1)
@@ -1098,6 +1126,7 @@ end
     savevar $LASTBUSTSECTOR
     setvar $SHIP1EQUIPMENT 0
   end
+  setvar $wsst_pending_steal 0
   add $NUMBERBUSTED 1
   setvar $BUSTED 1
   gosub :TRANSPORT
@@ -1118,6 +1147,7 @@ end
   setsectorparameter $LASTBUSTSECTOR "BUSTED" TRUE
   setsectorparameter $LASTBUSTSECTOR "FAKEBUST" TRUE
   savevar $LASTBUSTSECTOR
+  setvar $wsst_pending_steal 0
   if ($INSHIP1)
     setvar $FAKEBUSTEDSHIP $WSST_SHIP2
     setvar $FAKEBUSTEDISSHIP1 FALSE
@@ -1355,6 +1385,10 @@ end
   :ISUSABLESSTPORTCANDIDATE
 
   setvar $CANDIDATEPORTVALID TRUE
+  if (($wsst_unconfirmed_steals[$TESTSECTOR] = TRUE) or (($wsst_resume_guard) and ($wsst_resuming = FALSE) and ($TESTSECTOR = $wsst_resume_lra)))
+    setvar $CANDIDATEPORTVALID FALSE
+    return
+  end
   if ($BUILDINGPORT[$TESTSECTOR] = TRUE)
     setvar $CANDIDATEPORTVALID FALSE
     return
@@ -7765,6 +7799,10 @@ setslinetrigger wsstsafety~wsst_pod_rush :~wsstsafety~abort "You rush to an esca
 setslinetrigger wsstsafety~wsst_ship_destroyed :~wsstsafety~abort "Your ship has been destroyed"
 setslinetrigger wsstsafety~wsst_dead :~wsstsafety~abort "You will have to start over from scratch!"
 setslinetrigger wsstsafety~wsst_died :~wsstsafety~abort "You Have Died..."
+if ($wsst_resuming)
+  killtrigger wsst_recovery_timeout
+  setdelaytrigger wsst_recovery_timeout :~wsstsafety~resumefailed 30000
+end
 return
 
 :wsstsafety~clear
@@ -7792,7 +7830,131 @@ echo ANSI_12 "*WSST stopped: ship destroyed or escape pod detected; no further c
 halt
 
 :wsstsafety~disconnected
-setvar $wsstsafety~stopreason "WSST stopped on disconnect. After relog, verify the active ship, cargo and last steal before restarting."
+if ($wsst_resume_ready <> TRUE)
+  setvar $wsstsafety~stopreason "WSST stopped on disconnect during setup. Restart after relog."
+  goto :~wsstsafety~stoplocal
+end
+setvar $wsst_resuming FALSE
+gosub :~wsstsafety~clear
+echo ANSI_14 "*[WSST] Disconnected; waiting for relog.*"
+setdelaytrigger wsst_wait_relog :~wsstsafety~waitrelog 3000
+pause
+
+:wsstsafety~waitrelog
+if (CONNECTED <> TRUE)
+  setdelaytrigger wsst_wait_relog :~wsstsafety~waitrelog 3000
+  pause
+end
+listactivescripts $wsst_scripts
+setvar $wsst_script_i 1
+while ($wsst_script_i <= $wsst_scripts)
+  setvar $wsst_script_name $wsst_scripts[$wsst_script_i]
+  lowercase $wsst_script_name
+  getwordpos $wsst_script_name $wsst_relog_pos "relog.cts"
+  if ($wsst_relog_pos > 0)
+    setdelaytrigger wsst_wait_relog :~wsstsafety~waitrelog 500
+    pause
+  end
+  add $wsst_script_i 1
+end
+setvar $wsst_resuming TRUE
+gosub :~wsstsafety~arm
+setvar $wsst_prompt_exits 0
+
+:wsstsafety~probeprompt
+settexttrigger wsst_probe :~wsstsafety~gotprompt #145&#8
+send #145
+pause
+
+:wsstsafety~gotprompt
+gosub :~player~parse_current_prompt_line
+if ((($player~current_prompt = "Citadel") or ($player~current_prompt = "Planet")) and ($wsst_prompt_exits < 2))
+  add $wsst_prompt_exits 1
+  send "q"
+  goto :~wsstsafety~probeprompt
+end
+if ($player~current_prompt <> "Command")
+  goto :~wsstsafety~resumefailed
+end
+
+# Rebuild both ship snapshots; local state is speculative after a batched send.
+setvar $wsst_resume_guard TRUE
+getsectorparameter 1 "LRA" $wsst_resume_lra
+if ($wsst_resume_lra <= 0)
+  setvar $wsst_resume_lra $LASTSTEALROBSECTOR
+end
+if ($wsst_pending_steal > 0)
+  # An unobserved result is not a confirmed bust. Skip this port for this run.
+  setvar $wsst_unconfirmed_steals[$wsst_pending_steal] TRUE
+end
+setvar $wsst_resume_expected 0
+setvar $wsst_resume_expected_sector 0
+gosub :WSSTRESUMESHIP
+setvar $FINDSHIPFORTRANSPORT TRUE
+gosub :FINDSHIP
+if ($INSHIP1)
+  setvar $SHIP2SECTOR $FOUND2
+  setvar $wsst_resume_expected $WSST_SHIP2
+else
+  setvar $SHIP1SECTOR $FOUND1
+  setvar $wsst_resume_expected $WSST_SHIP1
+end
+if (($DESTINATION <= 0) or ($DESTINATION > SECTORS) or ($DIST1 < 0) or ($DIST1 > $TRANSPORTRANGE))
+  goto :~wsstsafety~resumefailed
+end
+setvar $wsst_resume_expected_sector $DESTINATION
+gosub :TRANSPORT
+gosub :WSSTRESUMESHIP
+if ($SHIP1SECTOR = $SHIP2SECTOR)
+  setvar $SHIP2NEEDSPORT TRUE
+end
+setvar $wsst_resuming FALSE
+gosub :~wsstsafety~clear
+echo ANSI_14 "*[WSST] Relog complete; resuming with verified ships and cargo.*"
+goto :WSST
+
+:WSSTRESUMESHIP
+gosub :WSSTRESUMESTATS
+setvar $TESTSECTOR $player~current_sector
+getsectorparameter $TESTSECTOR "BUSTED" $ISBUSTED
+setvar $PORTINFOVALID FALSE
+if ($ISBUSTED <> TRUE)
+  gosub :GETSSTPORTINFO
+end
+if ($player~ship_number = $WSST_SHIP1)
+  setvar $INSHIP1 TRUE
+  setvar $SHIP1SECTOR $player~current_sector
+  setvar $SHIP1TOTALHOLDS $player~total_holds
+  setvar $SHIP1EQUIPMENT $player~equipment_holds
+  setvar $SHIP1NEEDSPORT ($PORTINFOVALID <> TRUE)
+else
+  setvar $INSHIP1 FALSE
+  setvar $SHIP2SECTOR $player~current_sector
+  setvar $SHIP2TOTALHOLDS $player~total_holds
+  setvar $SHIP2EQUIPMENT $player~equipment_holds
+  setvar $SHIP2NEEDSPORT ($PORTINFOVALID <> TRUE)
+end
+return
+
+:WSSTRESUMESTATS
+gosub :~player~quikstats
+if (($player~current_prompt <> "Command") or ($player~current_sector < 1) or ($player~current_sector > SECTORS) or ($player~total_holds <= 0))
+  goto :~wsstsafety~resumefailed
+end
+if (($player~ship_number <> $WSST_SHIP1) and ($player~ship_number <> $WSST_SHIP2))
+  goto :~wsstsafety~resumefailed
+end
+if (($wsst_resume_expected > 0) and (($player~ship_number <> $wsst_resume_expected) or ($player~current_sector <> $wsst_resume_expected_sector)))
+  goto :~wsstsafety~resumefailed
+end
+if (($player~ore_holds > 0) or ($player~organic_holds > 0) or ($player~colonist_holds > 0))
+  setvar $wsstsafety~stopreason "WSST could not resume: a ship still has non-equipment cargo. Nothing was jettisoned."
+  goto :~wsstsafety~stoplocal
+end
+return
+
+:wsstsafety~resumefailed
+setvar $wsstsafety~stopreason "WSST could not safely resume after relog. Verify the Command prompt, active ships, cargo and transport range before restarting."
 :wsstsafety~stoplocal
 killalltriggers
 gosub :~haggle~restoreautohaggle

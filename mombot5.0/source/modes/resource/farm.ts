@@ -1251,6 +1251,7 @@ halt
 :farm_autoset
 #-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 setvar $farmsectors ""
+setvar $mysector currentsector
 setarray $secadded sectors
 if ($planet~planetlistcount < 1)
 	gosub :planet~getplanets
@@ -1259,20 +1260,21 @@ setvar $i 0
 :donextplanet
 while ($i < $planet~planetlistcount)
 	add $i 1
-	if ($i < 11) or ($i > sectors) or ($i = $mysector)
+	setvar $farmsec $planet~planetlist[$i][1]
+	if ($farmsec < 11) or ($farmsec > sectors) or ($farmsec = $mysector)
 		goto :donextplanet
 	end
 	if ($planet~planetlist[$i][5] < 1) and ($planet~planetlist[$i][6] < 1) and ($planet~planetlist[$i][7] < 1)
 		goto :donextplanet
 	end
-	if ($secadded[$planet~planetlist[$i][1]] = 1)
+	if ($secadded[$farmsec] = 1)
 		goto :donextplanet
 	end
-	setvar $secadded[$planet~planetlist[$i][1]] 1
+	setvar $secadded[$farmsec] 1
 	if ($farmsectors = "")
-		setvar $farmsectors $planet~planetlist[$i][1]
+		setvar $farmsectors $farmsec
 	else
-		setvar $farmsectors $farmsectors&" "&$planet~planetlist[$i][1]
+		setvar $farmsectors $farmsectors&" "&$farmsec
 	end
 	add $sectorsadded 1
 end

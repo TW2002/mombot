@@ -149,8 +149,13 @@ end
 
 setarray $planetlist SECTORS 14
 setvar $planetlistcount 0
-setvar $pers false
-send "tl"
+setvar $pers $planet~getplanets_personal_only
+setvar $planet~getplanets_personal_only false
+if ($pers = true)
+	send "cy"
+else
+	send "tl"
+end
 
 :buildplanetlist
 waitfor "========="

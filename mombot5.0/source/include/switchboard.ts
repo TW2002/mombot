@@ -1,4 +1,12 @@
 :switchboard~switchboard
+if ($switchboard~local_only = true)
+	setvar $switchboard~local_only false
+	if (($switchboard~message <> 0) and ($switchboard~message <> ""))
+		echo "*"&$switchboard~message
+	end
+	setvar $switchboard~message ""
+	return
+end
 if (($switchboard~message = 0) or ($switchboard~message = ""))
 	return
 end

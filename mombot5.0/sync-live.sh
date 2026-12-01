@@ -14,7 +14,9 @@ fi
 
 mkdir -p "$LIVE_ROOT"
 
-for file in aliases.cfg mombot.cts; do
+python3 "$ROOT/version.py" --check
+
+for file in aliases.cfg mombot.cts mombot-version.json; do
   if [[ -f "$SOURCE/$file" ]]; then
     cp "$SOURCE/$file" "$LIVE_ROOT/$file"
   fi
